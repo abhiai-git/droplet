@@ -79,3 +79,10 @@ self-approval blocked), OpenAPI at `/api/openapi.json`, SDKs in `sdk/` (Python +
 - **Deploy:** Helm chart `deploy/helm/droplet`, Terraform notes `deploy/terraform`, VS Code extension stub `editors/vscode`.
 - **Enterprise skin:** toggle in UI header (light, muted mascot).
 - **Engine:** compiled incremental agenda, ~1,700 evals/s @100 rules (benchmark.py).
+
+### LLM providers
+`DROPLET_LLM_PROVIDER=openai|anthropic|bedrock` (auto-detected from keys).
+- OpenAI: `OPENAI_API_KEY`, model `gpt-4o-mini` default, any OpenAI-compatible base URL.
+- Claude: `ANTHROPIC_API_KEY`, model `claude-sonnet-4-5` default.
+- Bedrock: AWS credentials/IAM role + `AWS_REGION`, model `anthropic.claude-sonnet-4-5-20250929-v1:0` default, `pip install boto3`.
+Check active provider at `GET /api/health`.

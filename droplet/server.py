@@ -5,7 +5,7 @@ import hashlib, hmac, json, os, secrets, sqlite3, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from .engine import evaluate, CompiledRules
-from .llm import llm_draft
+from .llm import llm_draft, llm_status
 from .ruletests import run_suite
 from .dmn import evaluate_table
 from .drl import parse_drl
@@ -218,7 +218,7 @@ class H(BaseHTTPRequestHandler):
                 self.send_response(200); self.send_header("Content-Type", "image/webp")
                 self.send_header("Content-Length", str(len(data))); self.end_headers()
                 return self.wfile.write(data)
-            if self.path == "/api/health": return self.send_json(200, {"ok": True, "app": "droplet"})
+            if self.path == "/api/health": return self.send_json(200, {"ok": True, "app": "droplet", "llm": llm_status()})
             if self.path == "/api/me":
                 u, csrf = self.auth(c)
                 return self.send_json(200 if u else 401, u or {"error": "unauthorized"})
