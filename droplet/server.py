@@ -458,6 +458,25 @@ class H(BaseHTTPRequestHandler):
                           ("approved" if decision=="approve" else "rejected", u["username"], aid))
                 audit(c, u["username"], "approval_"+str(decision), row["rule"]); c.commit()
                 return self.send_json(200, {"status": decision})
+            if self.path == "/api/chat":
+                u = self.require(c, "viewer")
+                if not u: return
+                msg = (data.get("message") or "").strip()
+                rules = [json.loads(r["body"]) for r in c.execute("SELECT body FROM rules WHERE env='prod'").fetchall()]
+                if msg.lower().startswith(("when ", "create rule", "make rule")):
+                    draft = draft_rule(msg.replace("create rule","").replace("make rule","").strip())
+                    return self.send_json(200, {"reply": "Drafted a rule — review, then Save.", "artifact": {"type":"rule","data":draft}})
+                if msg.startswith("{"):
+                    try: fact = json.loads(msg)
+                    except Exception: return self.send_json(200, {"reply":"That JSON did not parse."})
+                    out = explain(rules, fact)
+                    return self.send_json(200, {"reply": f"Fired: {', '.join(out['fired']) or 'nothing'}", "artifact":{"type":"result","data":out}})
+                if "list" in msg.lower() and "rule" in msg.lower():
+                    return self.send_json(200, {"reply": "Rules: " + ", ".join(r["name"] for r in rules)})
+                if "polic" in msg.lower():
+                    names = [r["name"] for r in c.execute("SELECT name FROM policies").fetchall()]
+                    return self.send_json(200, {"reply": "Policies: " + ", ".join(names)})
+                return self.send_json(200, {"reply": "Try: 'when order.total > 1000 set order.tier to gold', paste a fact JSON to evaluate, or ask 'list rules'."})
             if self.path == "/api/api-keys":
                 u = self.require(c, "admin")
                 if not u: return
