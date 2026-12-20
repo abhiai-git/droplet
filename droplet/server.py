@@ -220,9 +220,9 @@ class H(BaseHTTPRequestHandler):
                 self.send_header("Content-Length", str(len(data)))
                 self.send_header("X-Frame-Options", "DENY"); self.end_headers()
                 return self.wfile.write(data)
-            if self.path == "/logo.webp":
-                data = (STATIC / "logo.webp").read_bytes()
-                self.send_response(200); self.send_header("Content-Type", "image/webp")
+            if self.path == "/logo.png":
+                data = (STATIC / "logo.png").read_bytes()
+                self.send_response(200); self.send_header("Content-Type", "image/png")
                 self.send_header("Content-Length", str(len(data))); self.end_headers()
                 return self.wfile.write(data)
             if self.path == "/api/health": return self.send_json(200, {"ok": True, "app": "droplet", "llm": llm_status()})

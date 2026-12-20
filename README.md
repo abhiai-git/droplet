@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/logo.webp" width="160" alt="Droplet mascot">
+<img src="docs/logo.png" width="160" alt="Droplet mascot">
 
 # Droplet
 

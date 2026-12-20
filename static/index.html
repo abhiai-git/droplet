@@ -1,6 +1,6 @@
 <!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Droplet — rules that flow</title><link rel="icon" href="/logo.webp"><style>
+<title>Droplet — rules that flow</title><link rel="icon" href="/logo.png"><style>
 :root{color-scheme:light;--bg:#f5f5f7;--glass:rgba(255,255,255,.62);--glass2:rgba(0,0,0,.04);
 --line:rgba(0,0,0,.10);--txt:#1d1d1f;--mut:#6e6e73;--acc:#2997ff;--acc2:#0071e3}
 *{box-sizing:border-box}
@@ -76,14 +76,14 @@ border:1px solid rgba(255,255,255,.16);border-radius:32px;padding:36px;box-shado
 @media(max-width:1100px){.app{grid-template-columns:236px 1fr}.panel{display:none}}
 @media(max-width:700px){.app{grid-template-columns:1fr}aside{display:none}.hello h1{font-size:36px}}
 </style></head><body>
-<div id="login"><div class="login-card"><img src="/logo.webp"><h2>Droplet</h2><p style="color:var(--mut)">rules that flow</p>
+<div id="login"><div class="login-card"><img src="/logo.png"><h2>Droplet</h2><p style="color:var(--mut)">rules that flow</p>
 <input id="u" placeholder="username"><input id="p" type="password" placeholder="password">
 <button class="act" style="width:100%" onclick="login()">Sign in</button>
 <p><a href="/api/sso/login" style="color:var(--acc)">SSO login</a></p><p id="loginMsg"></p></div></div>
 
 <div class="app">
 <aside class="side">
- <div class="brand"><img src="/logo.webp"><div><b>Droplet</b><small>rules that flow</small></div></div>
+ <div class="brand"><img src="/logo.png"><div><b>Droplet</b><small>rules that flow</small></div></div>
  <button class="newbtn" onclick="newChat()">＋ New decision</button>
  <div class="nav on" onclick="showView('chat')">💬 Assistant</div>
  <div class="nav" onclick="showView('dashboard')">📊 Dashboard</div><div class="nav" onclick="ask('list rules')">📚 Library</div>
@@ -102,7 +102,7 @@ border:1px solid rgba(255,255,255,.16);border-radius:32px;padding:36px;box-shado
  <div class="card" style="margin-top:16px"><h3>Top fired rules</h3><canvas id="dashChart" width="820" height="240" style="width:100%"></canvas></div>
  <div class="card"><h3>Recent evaluations</h3><div id="dashRecent"></div></div></div></div>
  <div id="chat"><div class="col" id="col">
-  <div class="hello" id="hello"><img src="/logo.webp"><h1>Decisions, flowing.</h1>
+  <div class="hello" id="hello"><img src="/logo.png"><h1>Decisions, flowing.</h1>
   <p>Describe a rule, paste a fact, or ask about your policies.</p>
   <div class="chips">
    <span class="chip" onclick="ask(this.textContent)">when order.total &gt; 1000 set order.tier to gold</span>
@@ -186,7 +186,7 @@ function showTab(name,el){["editor","test","approvals","rbac"].forEach(t=>$("tab
  document.querySelectorAll(".tab").forEach(t=>t.classList.toggle("on",t.textContent.toLowerCase()==name))}
 function bubble(text,me,artifact){$("hello")?.remove();
  const d=document.createElement("div");d.className="msg"+(me?" me":"");
- d.innerHTML=(me?"":'<img class="ava" src="/logo.webp">')+`<div class="bubble">${text}`+
+ d.innerHTML=(me?"":'<img class="ava" src="/logo.png">')+`<div class="bubble">${text}`+
   (artifact?`<pre>${JSON.stringify(artifact.data,null,2)}</pre>`:"")+"</div>";
  $("col").appendChild(d);$("chat").scrollTop=1e9;
  if(artifact?.type=="rule"){$("ruleJson").value=JSON.stringify(artifact.data,null,2)}}
