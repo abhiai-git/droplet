@@ -21,13 +21,16 @@ _hits = {}
 
 def db():
     c = sqlite3.connect(DB); c.row_factory = sqlite3.Row
+    cols = [r[1] for r in c.execute("PRAGMA table_info(rules)")]
+    if cols and "status" not in cols:
+        c.execute("ALTER TABLE rules ADD COLUMN status TEXT DEFAULT 'active'")
     c.executescript("""
     CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, username TEXT UNIQUE,
       pw TEXT, role TEXT, created REAL);
     CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user_id INT,
       csrf TEXT, expires REAL);
     CREATE TABLE IF NOT EXISTS rules(id INTEGER PRIMARY KEY, name TEXT UNIQUE,
-      body TEXT, version INT, updated_by TEXT, updated REAL);
+      body TEXT, version INT, updated_by TEXT, updated REAL, status TEXT DEFAULT 'active');
     CREATE TABLE IF NOT EXISTS rule_history(id INTEGER PRIMARY KEY, rule_id INT,
       version INT, body TEXT, changed_by TEXT, changed REAL);
     CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, ts REAL, actor TEXT,
@@ -177,8 +180,17 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json(200 if u else 401, u or {"error": "unauthorized"})
             if self.path == "/api/rules":
                 if not self.require(c, "viewer"): return
-                rows = c.execute("SELECT id,name,body,version,updated_by,updated FROM rules ORDER BY name").fetchall()
+                rows = c.execute("SELECT id,name,body,version,updated_by,updated,status FROM rules ORDER BY name").fetchall()
                 return self.send_json(200, [dict(r, body=json.loads(r["body"])) for r in rows])
+            if self.path.startswith("/api/rules/") and self.path.endswith("/versions"):
+                if not self.require(c, "viewer"): return
+                name = self.path.split("/")[3]
+                cur = c.execute("SELECT * FROM rules WHERE name=?", (name,)).fetchone()
+                if not cur: return self.send_json(404, {"error": "rule not found"})
+                hist = c.execute("SELECT version,body,changed_by,changed FROM rule_history WHERE rule_id=? ORDER BY version DESC", (cur["id"],)).fetchall()
+                return self.send_json(200, {"name": name, "status": cur["status"], "current_version": cur["version"],
+                    "current": json.loads(cur["body"]),
+                    "history": [dict(r, body=json.loads(r["body"])) for r in hist]})
             if self.path == "/api/audit":
                 if not self.require(c, "admin"): return
                 rows = c.execute("SELECT * FROM audit ORDER BY id DESC LIMIT 200").fetchall()
@@ -295,7 +307,7 @@ class H(BaseHTTPRequestHandler):
                 rules = data.get("rules")
                 if rules is None:
                     rules = [json.loads(r["body"]) for r in c.execute(
-                        "SELECT body FROM rules WHERE env=? AND workspace=?",
+                        "SELECT body FROM rules WHERE env=? AND workspace=? AND status='active'",
                         (data.get("env","prod"), self.headers.get("X-Workspace","default"))).fetchall()]
                 _t0 = time.time(); out = evaluate(rules, data.get("fact", {}))
                 c.execute("INSERT INTO eval_history(ts,actor,fired,ms) VALUES(?,?,?,?)",
@@ -321,6 +333,28 @@ class H(BaseHTTPRequestHandler):
                               (name, json.dumps(rule), u["username"], time.time())); ver = 1
                 audit(c, u["username"], "rule_save", f"{name} v{ver}"); c.commit()
                 return self.send_json(200, {"name": name, "version": ver})
+            if self.path.startswith("/api/rules/") and self.path.endswith("/status"):
+                u = self.require(c, "editor")
+                if not u: return
+                name = self.path.split("/")[3]; status = data.get("status")
+                if status not in ("active", "inactive", "draft", "archived"):
+                    return self.send_json(400, {"error": "status must be active|inactive|draft|archived"})
+                c.execute("UPDATE rules SET status=?,updated_by=?,updated=? WHERE name=?", (status, u["username"], time.time(), name))
+                audit(c, u["username"], "rule_status", f"{name} -> {status}"); c.commit()
+                return self.send_json(200, {"name": name, "status": status})
+            if self.path.startswith("/api/rules/") and self.path.endswith("/rollback"):
+                u = self.require(c, "editor")
+                if not u: return
+                name = self.path.split("/")[3]; ver = int(data["version"])
+                cur = c.execute("SELECT * FROM rules WHERE name=?", (name,)).fetchone()
+                hist = c.execute("SELECT * FROM rule_history WHERE rule_id=? AND version=?", (cur["id"], ver)).fetchone()
+                if not hist: return self.send_json(404, {"error": "version not found"})
+                c.execute("INSERT INTO rule_history(rule_id,version,body,changed_by,changed) VALUES(?,?,?,?,?)",
+                          (cur["id"], cur["version"], cur["body"], u["username"], time.time()))
+                c.execute("UPDATE rules SET body=?,version=version+1,updated_by=?,updated=? WHERE name=?",
+                          (hist["body"], u["username"], time.time(), name))
+                audit(c, u["username"], "rule_rollback", f"{name} to v{ver}"); c.commit()
+                return self.send_json(200, {"name": name, "rolled_back_to": ver, "version": cur["version"] + 1})
             if self.path == "/api/users":
                 u = self.require(c, "admin")
                 if not u: return
@@ -359,7 +393,7 @@ class H(BaseHTTPRequestHandler):
             if self.path in ("/api/explain", "/api/simulate", "/api/evaluate/batch"):
                 u = self.require(c, "viewer")
                 if not u: return
-                rules = data.get("rules") or [json.loads(r["body"]) for r in c.execute("SELECT body FROM rules WHERE env='prod'").fetchall()]
+                rules = data.get("rules") or [json.loads(r["body"]) for r in c.execute("SELECT body FROM rules WHERE status='active'").fetchall()]
                 if self.path == "/api/explain": return self.send_json(200, explain(rules, data.get("fact", {})))
                 return self.send_json(200, simulate(rules, data.get("facts", [])))
             if self.path == "/api/dmn/tables":
@@ -469,7 +503,7 @@ class H(BaseHTTPRequestHandler):
                 u = self.require(c, "viewer")
                 if not u: return
                 msg = (data.get("message") or "").strip()
-                rules = [json.loads(r["body"]) for r in c.execute("SELECT body FROM rules WHERE env='prod'").fetchall()]
+                rules = [json.loads(r["body"]) for r in c.execute("SELECT body FROM rules WHERE status='active'").fetchall()]
                 if msg.lower().startswith(("when ", "create rule", "make rule")):
                     draft = draft_rule(msg.replace("create rule","").replace("make rule","").strip())
                     return self.send_json(200, {"reply": "Drafted a rule — review, then Save.", "artifact": {"type":"rule","data":draft}})

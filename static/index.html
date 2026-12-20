@@ -117,7 +117,14 @@ async function api(path,opts={}){opts.headers={"Content-Type":"application/json"
 async function login(){try{const d=await api("/api/login",{method:"POST",body:JSON.stringify({username:$("u").value,password:$("p").value})});
  csrf=d.csrf;approvals().catch(()=>{});$("who").textContent="👤 "+d.username+" · "+d.role;$("login").style.display="none";load()}catch(e){$("loginMsg").textContent=e.message}}
 async function load(){const rs=await api("/api/rules");$("rules").innerHTML=rs.map(r=>
- `<div class="rule" onclick='edit(${JSON.stringify(JSON.stringify(r.body))})'>${r.name} <span class="badge">v${r.version}</span></div>`).join("")}
+ `<div class="rule" onclick='edit(${JSON.stringify(JSON.stringify(r.body))})'>${r.status=="active"?"🟢":r.status=="draft"?"🟡":"⚪"} ${r.name} <span class="badge">v${r.version}</span> <span class="badge">${r.status}</span><br>
+ <small onclick="event.stopPropagation();setStatus('${r.name}','${r.status=="active"?"inactive":"active"}')">${r.status=="active"?"⏸ deactivate":"▶ activate"}</small>
+ <small onclick="event.stopPropagation();versions('${r.name}')">· 🕘 versions</small></div>`).join("")}
+async function setStatus(name,status){await api("/api/rules/"+name+"/status",{method:"POST",body:JSON.stringify({status})});load();bubble(`${name} → ${status}`)}
+async function versions(name){const d=await api("/api/rules/"+name+"/versions");
+ bubble(`<b>${name}</b> ${d.status} · current v${d.current_version}<br>`+
+ d.history.map(h=>`v${h.version} by ${h.changed_by} <a href="#" onclick="rollback('${name}',${h.version});return false" style="color:var(--acc)">rollback</a>`).join("<br>")||"no history")}
+async function rollback(name,version){const d=await api("/api/rules/"+name+"/rollback",{method:"POST",body:JSON.stringify({version})});load();bubble(`${name} rolled back to v${version} (now v${d.version}) ✓`)}
 function edit(s){$("ruleJson").value=JSON.stringify(JSON.parse(s),null,2);showTab("editor")}
 function showTab(name,el){["editor","test","approvals","rbac"].forEach(t=>$("tab-"+t).style.display=t==name?"block":"none");
  document.querySelectorAll(".tab").forEach(t=>t.classList.toggle("on",t.textContent.toLowerCase()==name))}
