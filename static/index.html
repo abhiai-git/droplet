@@ -1,20 +1,37 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Droplet — rules that flow</title><style>
-*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,sans-serif;background:#0b1020;color:#e8ecf8}
-header{display:flex;justify-content:space-between;align-items:center;padding:16px 24px;border-bottom:1px solid #26305a}
-.logo{font-size:24px;font-weight:800}.logo span{color:#38bdf8}
-main{display:grid;grid-template-columns:340px 1fr;gap:16px;padding:20px;max-width:1400px;margin:auto}
-.card{background:#131a33;border:1px solid #26305a;border-radius:14px;padding:16px}
-input,textarea,select{width:100%;background:#0b1020;color:#e8ecf8;border:1px solid #33407a;border-radius:8px;padding:9px;margin:4px 0 10px}
-textarea{font-family:ui-monospace,monospace;min-height:180px}
-button{background:#0284c7;color:#fff;border:0;border-radius:8px;padding:9px 16px;cursor:pointer;font-weight:600}
-button.ghost{background:#26305a}.rule{padding:10px;border:1px solid #26305a;border-radius:10px;margin:8px 0;cursor:pointer}
-.rule:hover{border-color:#38bdf8}.badge{background:#164e63;color:#7dd3fc;border-radius:99px;padding:1px 8px;font-size:12px}
-pre{background:#0b1020;padding:12px;border-radius:10px;overflow:auto;white-space:pre-wrap}
-@media(max-width:800px){main{grid-template-columns:1fr}}</style></head><body>
-<header><div class="logo">💧 Drop<span>let</span> <small style="font-weight:400;color:#94a3c8">rules that flow</small></div>
+<title>Droplet — rules that flow</title><link rel="icon" href="/logo.webp"><style>
+:root{--bg:#070d1f;--card:rgba(19,28,58,.72);--line:#26356b;--txt:#eef2ff;--mut:#9fb0d8;--acc:#38bdf8;--acc2:#2563eb}
+*{box-sizing:border-box}body{margin:0;font:15px/1.55 Inter,system-ui,sans-serif;color:var(--txt);
+background:radial-gradient(900px 500px at 15% -10%,#1d4ed866,transparent),radial-gradient(800px 500px at 90% 0,#0ea5e955,transparent),var(--bg);min-height:100vh}
+header{position:sticky;top:0;z-index:5;display:flex;justify-content:space-between;align-items:center;
+padding:12px 28px;backdrop-filter:blur(14px);background:rgba(7,13,31,.72);border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:14px}.brand img{width:52px;height:52px;border-radius:14px;box-shadow:0 8px 28px #0284c766}
+.logo{font-size:28px;font-weight:900;letter-spacing:-.5px}.logo span{background:linear-gradient(90deg,#7dd3fc,#38bdf8,#60a5fa);-webkit-background-clip:text;color:transparent}
+.tag{color:var(--mut);font-size:13px;margin-top:-4px}
+.hero{max-width:1400px;margin:28px auto 0;padding:0 24px;display:flex;gap:22px;align-items:center}
+.hero img{width:110px;height:110px;border-radius:28px;box-shadow:0 18px 50px #0284c777}
+.hero h1{margin:0;font-size:38px;letter-spacing:-1px}.hero p{color:var(--mut);margin:6px 0 0;max-width:720px}
+.pills{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.pill{border:1px solid var(--line);background:#101b3d;border-radius:99px;padding:4px 12px;font-size:12px;color:#bae6fd}
+main{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:18px;padding:24px;max-width:1400px;margin:auto}
+.card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:20px;backdrop-filter:blur(10px);box-shadow:0 14px 40px #0006;transition:.2s}
+.card:hover{transform:translateY(-2px);border-color:#3860c9}.card h3{margin:0 0 12px;font-size:17px}
+input,textarea,select{width:100%;background:#0a1230;color:var(--txt);border:1px solid #2c3d78;border-radius:12px;padding:10px 12px;margin:4px 0 10px;outline:none}
+input:focus,textarea:focus{border-color:var(--acc);box-shadow:0 0 0 3px #38bdf833}
+textarea{font-family:ui-monospace,monospace;min-height:170px;font-size:13px}
+button{background:linear-gradient(135deg,#0ea5e9,#2563eb);color:#fff;border:0;border-radius:12px;padding:10px 18px;cursor:pointer;font-weight:700;box-shadow:0 8px 22px #2563eb55}
+button:hover{filter:brightness(1.12)}button.ghost{background:#1b2954;box-shadow:none}
+.rule{padding:12px;border:1px solid var(--line);border-radius:14px;margin:8px 0;cursor:pointer;background:#0d1738}
+.rule:hover{border-color:var(--acc)}.badge{background:#164e63;color:#7dd3fc;border-radius:99px;padding:1px 9px;font-size:12px}
+pre{background:#070f28;padding:14px;border-radius:14px;overflow:auto;white-space:pre-wrap;border:1px solid #1c2a58;font-size:13px}
+footer{text-align:center;color:var(--mut);padding:26px;font-size:13px}
+@media(max-width:700px){.hero{flex-direction:column;align-items:flex-start}.hero h1{font-size:30px}}
+</style></head><body>
+<header><div class="brand"><img src="/logo.webp" alt="Droplet logo"><div><div class="logo">Drop<span>let</span></div><div class="tag">rules that flow</div></div></div>
 <div id="who"></div></header>
+<section class="hero"><img src="/logo.webp" alt="Droplet mascot">
+<div><h1>Decisions, flowing.</h1><p>Open-source rule engine with policies, DMN tables, CEP windows, granular RBAC and maker-checker approvals — deploy anywhere in minutes.</p>
+<div class="pills"><span class="pill">if / elif / else</span><span class="pill">DMN</span><span class="pill">DRL import</span><span class="pill">SSO + 2FA</span><span class="pill">982 evals/s</span></div></div></section>
 <main>
 <section class="card" id="loginCard"><h3>Sign in</h3>
 <input id="u" placeholder="username" autocomplete="username">
@@ -54,7 +71,7 @@ then $o.setTier("gold"); end</textarea>
 <section class="card"><h3>Approvals (maker-checker)</h3>
 <button onclick="submitApproval()">Submit editor rule for approval</button>
 <button class="ghost" onclick="approvals()">List approvals</button><pre id="appr"></pre></section>
-</main><script>
+</main><footer>Droplet — open source, Apache-2.0 · rules that flow</footer><script>
 let csrf="";
 async function api(path,opts={}){opts.headers={"Content-Type":"application/json","X-CSRF":csrf,...(opts.headers||{})};
  const r=await fetch(path,opts);const d=await r.json();if(!r.ok)throw new Error(d.error||r.status);return d}

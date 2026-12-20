@@ -1,4 +1,6 @@
-# 💧 Droplet — rules that flow
+# Droplet — rules that flow
+
+<img src="docs/logo.webp" width="140" alt="Droplet mascot">
 
 Open-source, modern rule engine in the spirit of Drools: facts in, rules fire
 (forward-chaining, salience-ordered), decisions out — with a clean web UI and
