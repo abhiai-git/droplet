@@ -247,6 +247,21 @@ class H(BaseHTTPRequestHandler):
                 if not self.require(c, "viewer"): return
                 q = parse_qs(urlparse(self.path).query)
                 return self.send_json(200, cep.stats(q.get("stream",["default"])[0], q.get("field",[None])[0]))
+            if self.path == "/api/dashboard":
+                if not self.require(c, "viewer"): return
+                by_status = {r["status"]: r["n"] for r in c.execute(
+                    "SELECT status, COUNT(*) n FROM rules GROUP BY status").fetchall()}
+                top = c.execute("SELECT fired, COUNT(*) n FROM eval_history GROUP BY fired ORDER BY n DESC LIMIT 8").fetchall()
+                recent = c.execute("SELECT ts,actor,fired,ms FROM eval_history ORDER BY id DESC LIMIT 10").fetchall()
+                h = c.execute("SELECT COUNT(*) n, AVG(ms) avg_ms FROM eval_history").fetchone()
+                return self.send_json(200, {
+                    "rules_by_status": by_status,
+                    "policies": c.execute("SELECT COUNT(*) FROM policies").fetchone()[0],
+                    "pending_approvals": c.execute("SELECT COUNT(*) FROM approvals WHERE status='pending'").fetchone()[0],
+                    "evaluations": h["n"], "avg_ms": round(h["avg_ms"] or 0, 2),
+                    "top_fired": [dict(r) for r in top],
+                    "recent": [dict(r) for r in recent],
+                    "users": c.execute("SELECT COUNT(*) FROM users").fetchone()[0]})
             if self.path == "/api/metrics":
                 if not self.require(c, "viewer"): return
                 h = c.execute("SELECT COUNT(*) n, AVG(ms) avg_ms FROM eval_history").fetchone()
