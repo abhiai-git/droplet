@@ -1,2 +1,42 @@
-# droplet
-Droplet - open-source rule engine with modern UI and enterprise security. Rules that flow.
+# 💧 Droplet — rules that flow
+
+Open-source, modern rule engine in the spirit of Drools: facts in, rules fire
+(forward-chaining, salience-ordered), decisions out — with a clean web UI and
+enterprise security built in. Zero dependencies (Python 3.10+ stdlib).
+
+## Quick start
+```bash
+DROPLET_ADMIN_PASSWORD='choose-a-strong-one' python3 -m droplet.server
+# open http://localhost:8080  (admin / your password)
+```
+Docker: `docker build -t droplet . && docker run -p 8080:8080 -e DROPLET_ADMIN_PASSWORD=... droplet`
+
+## Rules (JSON)
+```json
+{"name":"high-value-order","salience":10,"enabled":true,
+ "when":{"all":[{"field":"order.total","op":">","value":1000},
+                {"field":"customer.age_days","op":"<","value":30}]},
+ "then":[{"set":"order.tier","value":"gold"},{"flag":"order.review"}]}
+```
+Operators: `== != > >= < <= in not_in contains between exists`, logic `all/any/not`.
+Actions: `set`, `flag`, `add`. Rules re-evaluate until none match (forward chaining).
+
+## API
+- `POST /api/login` · `GET /api/rules` · `POST /api/rules` (editor+) · `DELETE /api/rules/:name`
+- `POST /api/evaluate` `{"fact": {...}}` → `{"result": {...}, "fired": [...]}`
+- `POST /api/users`, `GET /api/audit`, `POST /api/api-keys` (admin)
+- API keys: send `X-API-Key: drop_...` (shown once, stored SHA-256 hashed)
+
+## Enterprise security
+PBKDF2-HMAC-SHA256 (600k iters) passwords · HttpOnly SameSite=Strict sessions
+(hashed at rest, 8h expiry) · CSRF tokens · RBAC (viewer/editor/admin) ·
+full audit log · rule version history · API keys with roles · rate limiting ·
+security headers (CSP, frame-deny, nosniff) · 1MB body cap.
+
+## Tests
+`python3 -m unittest discover tests`
+
+## Roadmap
+DMN decision tables · DRL import · CEP windows · SSO/OIDC · clustering · rule simulation/backtesting.
+
+Apache-2.0. Not affiliated with Apache KIE/Drools.

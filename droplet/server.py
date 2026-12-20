@@ -1,0 +1,237 @@
+"""Droplet server: auth, RBAC, audit, versioning, API keys, rate limits.
+Stdlib only. Run: python3 -m droplet.server  (env: PORT, DROPLET_DB,
+DROPLET_ADMIN_USER, DROPLET_ADMIN_PASSWORD)"""
+import hashlib, hmac, json, os, secrets, sqlite3, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from .engine import evaluate
+
+DB = os.environ.get("DROPLET_DB", "droplet.db")
+STATIC = Path(__file__).parent.parent / "static"
+ROLES = {"viewer": 1, "editor": 2, "admin": 3}
+_hits = {}
+
+def db():
+    c = sqlite3.connect(DB); c.row_factory = sqlite3.Row
+    c.executescript("""
+    CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, username TEXT UNIQUE,
+      pw TEXT, role TEXT, created REAL);
+    CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user_id INT,
+      csrf TEXT, expires REAL);
+    CREATE TABLE IF NOT EXISTS rules(id INTEGER PRIMARY KEY, name TEXT UNIQUE,
+      body TEXT, version INT, updated_by TEXT, updated REAL);
+    CREATE TABLE IF NOT EXISTS rule_history(id INTEGER PRIMARY KEY, rule_id INT,
+      version INT, body TEXT, changed_by TEXT, changed REAL);
+    CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, ts REAL, actor TEXT,
+      action TEXT, detail TEXT);
+    CREATE TABLE IF NOT EXISTS api_keys(id INTEGER PRIMARY KEY, name TEXT,
+      key_hash TEXT, role TEXT, created REAL);""")
+    return c
+
+def hash_pw(pw, salt=None):
+    salt = salt or secrets.token_hex(16)
+    return salt + "$" + hashlib.pbkdf2_hmac("sha256", pw.encode(),
+                                            bytes.fromhex(salt), 600_000).hex()
+
+def check_pw(pw, stored):
+    return hmac.compare_digest(hash_pw(pw, stored.split("$")[0]), stored)
+
+def audit(c, actor, action, detail=""):
+    c.execute("INSERT INTO audit(ts,actor,action,detail) VALUES(?,?,?,?)",
+              (time.time(), actor, action, detail[:500]))
+
+def seed():
+    c = db()
+    if not c.execute("SELECT 1 FROM users").fetchone():
+        u = os.environ.get("DROPLET_ADMIN_USER", "admin")
+        p = os.environ.get("DROPLET_ADMIN_PASSWORD") or secrets.token_urlsafe(12)
+        c.execute("INSERT INTO users(username,pw,role,created) VALUES(?,?,?,?)",
+                  (u, hash_pw(p), "admin", time.time()))
+        print(f"[droplet] admin user '{u}' password: {p}  (set DROPLET_ADMIN_PASSWORD to choose)")
+    if not c.execute("SELECT 1 FROM rules").fetchone():
+        demo = [
+            {"name": "high-value-order", "salience": 10, "enabled": True,
+             "when": {"field": "order.total", "op": ">", "value": 1000},
+             "then": [{"set": "order.tier", "value": "gold"}, {"flag": "order.review"}]},
+            {"name": "gold-free-shipping", "salience": 5, "enabled": True,
+             "when": {"field": "order.tier", "op": "==", "value": "gold"},
+             "then": [{"set": "order.shipping", "value": 0}]},
+            {"name": "fraud-watch", "salience": 20, "enabled": True,
+             "when": {"all": [{"field": "order.total", "op": ">", "value": 5000},
+                              {"field": "customer.age_days", "op": "<", "value": 30}]},
+             "then": [{"set": "order.status", "value": "hold"}]}]
+        for r in demo:
+            c.execute("INSERT INTO rules(name,body,version,updated_by,updated) VALUES(?,?,1,'seed',?)",
+                      (r["name"], json.dumps(r), time.time()))
+    c.commit(); c.close()
+
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def send_json(self, code, obj, extra=None):
+        body = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        for k, v in [("X-Content-Type-Options", "nosniff"), ("X-Frame-Options", "DENY"),
+                     ("Referrer-Policy", "no-referrer"),
+                     ("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'")]:
+            self.send_header(k, v)
+        for k, v in (extra or {}).items(): self.send_header(k, v)
+        self.end_headers(); self.wfile.write(body)
+
+    def body(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > 1_000_000: raise ValueError("too large")
+        return json.loads(self.rfile.read(n) or b"{}")
+
+    def rate_limited(self):
+        now = time.time(); ip = self.client_address[0]
+        _hits[ip] = [t for t in _hits.get(ip, []) if now - t < 60]
+        _hits[ip].append(now)
+        return len(_hits[ip]) > 300
+
+    def auth(self, c):
+        key = self.headers.get("X-API-Key")
+        if key:
+            row = c.execute("SELECT * FROM api_keys WHERE key_hash=?",
+                            (hashlib.sha256(key.encode()).hexdigest(),)).fetchone()
+            if row: return {"username": "api:" + row["name"], "role": row["role"]}, None
+            return None, None
+        cookie = dict(p.strip().split("=", 1) for p in
+                      (self.headers.get("Cookie") or "").split(";") if "=" in p)
+        tok = cookie.get("droplet_session", "")
+        row = c.execute("""SELECT u.username,u.role,s.csrf FROM sessions s
+            JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires>?""",
+            (hashlib.sha256(tok.encode()).hexdigest(), time.time())).fetchone()
+        return (dict(row), row["csrf"]) if row else (None, None)
+
+    def require(self, c, role):
+        user, csrf = self.auth(c)
+        if not user: self.send_json(401, {"error": "unauthorized"}); return None
+        if ROLES[user["role"]] < ROLES[role]:
+            self.send_json(403, {"error": "forbidden"}); return None
+        if self.command != "GET" and csrf is not None and \
+           not hmac.compare_digest(self.headers.get("X-CSRF", ""), csrf):
+            self.send_json(403, {"error": "bad csrf"}); return None
+        return user
+
+    def do_GET(self):
+        if self.rate_limited(): return self.send_json(429, {"error": "rate limited"})
+        c = db()
+        try:
+            if self.path in ("/", "/index.html"):
+                data = (STATIC / "index.html").read_bytes()
+                self.send_response(200); self.send_header("Content-Type", "text/html")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("X-Frame-Options", "DENY"); self.end_headers()
+                return self.wfile.write(data)
+            if self.path == "/api/health": return self.send_json(200, {"ok": True, "app": "droplet"})
+            if self.path == "/api/me":
+                u, csrf = self.auth(c)
+                return self.send_json(200 if u else 401, u or {"error": "unauthorized"})
+            if self.path == "/api/rules":
+                if not self.require(c, "viewer"): return
+                rows = c.execute("SELECT id,name,body,version,updated_by,updated FROM rules ORDER BY name").fetchall()
+                return self.send_json(200, [dict(r, body=json.loads(r["body"])) for r in rows])
+            if self.path == "/api/audit":
+                if not self.require(c, "admin"): return
+                rows = c.execute("SELECT * FROM audit ORDER BY id DESC LIMIT 200").fetchall()
+                return self.send_json(200, [dict(r) for r in rows])
+            if self.path == "/api/users":
+                if not self.require(c, "admin"): return
+                rows = c.execute("SELECT id,username,role,created FROM users").fetchall()
+                return self.send_json(200, [dict(r) for r in rows])
+            self.send_json(404, {"error": "not found"})
+        finally: c.close()
+
+    def do_POST(self):
+        if self.rate_limited(): return self.send_json(429, {"error": "rate limited"})
+        c = db()
+        try:
+            data = self.body()
+            if self.path == "/api/login":
+                row = c.execute("SELECT * FROM users WHERE username=?",
+                                (data.get("username", ""),)).fetchone()
+                if not row or not check_pw(data.get("password", ""), row["pw"]):
+                    audit(c, data.get("username", "?"), "login_failed"); c.commit()
+                    return self.send_json(401, {"error": "invalid credentials"})
+                tok, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(24)
+                c.execute("INSERT INTO sessions VALUES(?,?,?,?)",
+                          (hashlib.sha256(tok.encode()).hexdigest(), row["id"], csrf,
+                           time.time() + 8 * 3600))
+                audit(c, row["username"], "login"); c.commit()
+                return self.send_json(200, {"username": row["username"], "role": row["role"], "csrf": csrf},
+                    {"Set-Cookie": f"droplet_session={tok}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800"})
+            if self.path == "/api/logout":
+                if not self.require(c, "viewer"): return
+                return self.send_json(200, {"ok": True},
+                    {"Set-Cookie": "droplet_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"})
+            if self.path == "/api/evaluate":
+                u = self.require(c, "viewer")
+                if not u: return
+                rules = data.get("rules")
+                if rules is None:
+                    rules = [json.loads(r["body"]) for r in
+                             c.execute("SELECT body FROM rules").fetchall()]
+                out = evaluate(rules, data.get("fact", {}))
+                audit(c, u["username"], "evaluate", ",".join(out["fired"])); c.commit()
+                return self.send_json(200, out)
+            if self.path == "/api/rules":
+                u = self.require(c, "editor")
+                if not u: return
+                rule = data["rule"]; name = rule["name"]
+                old = c.execute("SELECT * FROM rules WHERE name=?", (name,)).fetchone()
+                if old:
+                    c.execute("INSERT INTO rule_history(rule_id,version,body,changed_by,changed) VALUES(?,?,?,?,?)",
+                              (old["id"], old["version"], old["body"], u["username"], time.time()))
+                    c.execute("UPDATE rules SET body=?,version=version+1,updated_by=?,updated=? WHERE name=?",
+                              (json.dumps(rule), u["username"], time.time(), name))
+                    ver = old["version"] + 1
+                else:
+                    c.execute("INSERT INTO rules(name,body,version,updated_by,updated) VALUES(?,?,1,?,?)",
+                              (name, json.dumps(rule), u["username"], time.time())); ver = 1
+                audit(c, u["username"], "rule_save", f"{name} v{ver}"); c.commit()
+                return self.send_json(200, {"name": name, "version": ver})
+            if self.path == "/api/users":
+                u = self.require(c, "admin")
+                if not u: return
+                if data.get("role") not in ROLES or len(data.get("password", "")) < 10:
+                    return self.send_json(400, {"error": "role invalid or password <10 chars"})
+                c.execute("INSERT INTO users(username,pw,role,created) VALUES(?,?,?,?)",
+                          (data["username"], hash_pw(data["password"]), data["role"], time.time()))
+                audit(c, u["username"], "user_create", data["username"]); c.commit()
+                return self.send_json(201, {"ok": True})
+            if self.path == "/api/api-keys":
+                u = self.require(c, "admin")
+                if not u: return
+                key = "drop_" + secrets.token_urlsafe(32)
+                c.execute("INSERT INTO api_keys(name,key_hash,role,created) VALUES(?,?,?,?)",
+                          (data.get("name", "key"), hashlib.sha256(key.encode()).hexdigest(),
+                           data.get("role", "viewer"), time.time()))
+                audit(c, u["username"], "api_key_create", data.get("name", "key")); c.commit()
+                return self.send_json(201, {"api_key": key, "note": "shown once"})
+            self.send_json(404, {"error": "not found"})
+        except Exception as e:
+            self.send_json(400, {"error": str(e)})
+        finally: c.close()
+
+    def do_DELETE(self):
+        c = db()
+        try:
+            if self.path.startswith("/api/rules/"):
+                u = self.require(c, "editor")
+                if not u: return
+                name = self.path.split("/", 3)[3]
+                c.execute("DELETE FROM rules WHERE name=?", (name,))
+                audit(c, u["username"], "rule_delete", name); c.commit()
+                return self.send_json(200, {"ok": True})
+            self.send_json(404, {"error": "not found"})
+        finally: c.close()
+
+def main():
+    seed(); port = int(os.environ.get("PORT", "8080"))
+    print(f"[droplet] http://0.0.0.0:{port}")
+    ThreadingHTTPServer(("0.0.0.0", port), H).serve_forever()
+
+if __name__ == "__main__":
+    main()

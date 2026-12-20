@@ -1,0 +1,40 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Droplet — rules that flow</title><style>
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,sans-serif;background:#0b1020;color:#e8ecf8}
+header{display:flex;justify-content:space-between;align-items:center;padding:16px 24px;border-bottom:1px solid #26305a}
+.logo{font-size:24px;font-weight:800}.logo span{color:#38bdf8}
+main{display:grid;grid-template-columns:340px 1fr;gap:16px;padding:20px;max-width:1400px;margin:auto}
+.card{background:#131a33;border:1px solid #26305a;border-radius:14px;padding:16px}
+input,textarea,select{width:100%;background:#0b1020;color:#e8ecf8;border:1px solid #33407a;border-radius:8px;padding:9px;margin:4px 0 10px}
+textarea{font-family:ui-monospace,monospace;min-height:180px}
+button{background:#0284c7;color:#fff;border:0;border-radius:8px;padding:9px 16px;cursor:pointer;font-weight:600}
+button.ghost{background:#26305a}.rule{padding:10px;border:1px solid #26305a;border-radius:10px;margin:8px 0;cursor:pointer}
+.rule:hover{border-color:#38bdf8}.badge{background:#164e63;color:#7dd3fc;border-radius:99px;padding:1px 8px;font-size:12px}
+pre{background:#0b1020;padding:12px;border-radius:10px;overflow:auto;white-space:pre-wrap}
+@media(max-width:800px){main{grid-template-columns:1fr}}</style></head><body>
+<header><div class="logo">💧 Drop<span>let</span> <small style="font-weight:400;color:#94a3c8">rules that flow</small></div>
+<div id="who"></div></header>
+<main>
+<section class="card" id="loginCard"><h3>Sign in</h3>
+<input id="u" placeholder="username" autocomplete="username">
+<input id="p" type="password" placeholder="password" autocomplete="current-password">
+<button onclick="login()">Sign in</button><p id="loginMsg"></p></section>
+<section class="card"><h3>Rules</h3><div id="rules">Sign in to load.</div></section>
+<section class="card"><h3>Rule editor (JSON)</h3><textarea id="ruleJson"></textarea>
+<button onclick="saveRule()">Save rule</button> <button class="ghost" onclick="newRule()">New</button></section>
+<section class="card"><h3>Test a fact</h3><textarea id="fact">{"order":{"total":6000},"customer":{"age_days":5}}</textarea>
+<button onclick="run()">▶ Evaluate</button><pre id="out"></pre></section>
+</main><script>
+let csrf="";
+async function api(path,opts={}){opts.headers={"Content-Type":"application/json","X-CSRF":csrf,...(opts.headers||{})};
+ const r=await fetch(path,opts);const d=await r.json();if(!r.ok)throw new Error(d.error||r.status);return d}
+async function login(){try{const d=await api("/api/login",{method:"POST",body:JSON.stringify({username:u.value,password:p.value})});
+ csrf=d.csrf;who.textContent=d.username+" · "+d.role;loginCard.style.display="none";load()}catch(e){loginMsg.textContent=e.message}}
+async function load(){const rs=await api("/api/rules");rules.innerHTML=rs.map(r=>
+ `<div class="rule" onclick='edit(${JSON.stringify(JSON.stringify(r.body))})'><b>${r.name}</b> <span class="badge">v${r.version}</span><br><small>salience ${r.body.salience||0} · by ${r.updated_by}</small></div>`).join("")||"No rules"}
+function edit(s){ruleJson.value=JSON.stringify(JSON.parse(s),null,2)}
+function newRule(){ruleJson.value=JSON.stringify({name:"my-rule",salience:0,enabled:true,when:{field:"order.total",op:">",value:100},then:[{flag:"order.big"}]},null,2)}
+async function saveRule(){await api("/api/rules",{method:"POST",body:JSON.stringify({rule:JSON.parse(ruleJson.value)})});load()}
+async function run(){try{out.textContent=JSON.stringify(await api("/api/evaluate",{method:"POST",body:JSON.stringify({fact:JSON.parse(fact.value)})}),null,2)}catch(e){out.textContent=e.message}}
+newRule()</script></body></html>
