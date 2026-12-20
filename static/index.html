@@ -38,6 +38,13 @@ pre{background:#0b1020;padding:12px;border-radius:10px;overflow:auto;white-space
 when $o: Order(total > 1000)
 then $o.setTier("gold"); end</textarea>
 <button onclick="importDrl()">Import DRL</button><pre id="drlOut"></pre></section>
+<section class="card"><h3>Dashboard</h3><button onclick="metrics()">Refresh metrics</button><pre id="met"></pre></section>
+<section class="card"><h3>Explain + simulate</h3>
+<button onclick="explain()">Explain fact</button> <button class="ghost" onclick="simulate()">Simulate 3 facts</button><pre id="simOut"></pre></section>
+<section class="card"><h3>Rule assistant</h3><input id="nl" value="when order.total > 1000 set order.tier to gold">
+<button onclick="draft()">Draft rule</button></section>
+<section class="card"><h3>Security</h3><button onclick="setup2fa()">Set up 2FA (TOTP)</button><pre id="twofa"></pre>
+<input id="totpCode" placeholder="6-digit code"><button class="ghost" onclick="verify2fa()">Enable 2FA</button></section>
 </main><script>
 let csrf="";
 async function api(path,opts={}){opts.headers={"Content-Type":"application/json","X-CSRF":csrf,...(opts.headers||{})};
@@ -58,4 +65,10 @@ function buildRule(){const cs=[...document.querySelectorAll(".cond")].map(d=>({f
  ruleJson.value=JSON.stringify({name:bName.value,salience:Number(bSal.value),enabled:true,when:cs.length==1?cs[0]:{all:cs},then:[{set:bActField.value,value:coerce(bActVal.value)}]},null,2)}
 async function runDmn(){try{dmnOut.textContent=JSON.stringify(await api("/api/dmn/evaluate",{method:"POST",body:JSON.stringify({table:JSON.parse(dmn.value),fact:JSON.parse(fact.value)})}),null,2)}catch(e){dmnOut.textContent=e.message}}
 async function importDrl(){try{drlOut.textContent=JSON.stringify(await api("/api/import/drl",{method:"POST",body:JSON.stringify({drl:drl.value})}),null,2);load()}catch(e){drlOut.textContent=e.message}}
+async function metrics(){met.textContent=JSON.stringify(await api("/api/metrics"),null,2)}
+async function explain(){simOut.textContent=JSON.stringify(await api("/api/explain",{method:"POST",body:JSON.stringify({fact:JSON.parse(fact.value)})}),null,2)}
+async function simulate(){const f=JSON.parse(fact.value);simOut.textContent=JSON.stringify(await api("/api/simulate",{method:"POST",body:JSON.stringify({facts:[f,{order:{total:10}},{order:{total:9000},customer:{age_days:2}}]})}),null,2)}
+async function draft(){ruleJson.value=JSON.stringify(await api("/api/assistant/draft",{method:"POST",body:JSON.stringify({text:nl.value})}),null,2)}
+async function setup2fa(){twofa.textContent=JSON.stringify(await api("/api/2fa/setup",{method:"POST",body:"{}"}),null,2)}
+async function verify2fa(){twofa.textContent=JSON.stringify(await api("/api/2fa/verify",{method:"POST",body:JSON.stringify({code:totpCode.value})}),null,2)}
 addCond();newRule()</script></body></html>

@@ -39,12 +39,12 @@ def evaluate(rules, fact, max_fires=1000):
     """Forward-chaining: fire highest-salience matching rule, repeat until none.
     Rules: {name, salience, when, then:[{set|flag|add, value}], enabled}"""
     working = dict(fact); fired = []; fired_once = set()
-    active = [r for r in rules if r.get("enabled", True)]
+    active = sorted((r for r in rules if r.get("enabled", True)),
+                    key=lambda r: -r.get("salience", 0))
     for _ in range(max_fires):
-        matches = [r for r in active if r["name"] not in fired_once
-                   and eval_condition(r["when"], working)]
-        if not matches: break
-        rule = max(matches, key=lambda r: r.get("salience", 0))
+        rule = next((r for r in active if r["name"] not in fired_once
+                     and eval_condition(r["when"], working)), None)
+        if rule is None: break
         fired_once.add(rule["name"]); fired.append(rule["name"])
         for act in rule.get("then", []):
             if "set" in act: _set(working, act["set"], act.get("value"))

@@ -46,3 +46,7 @@ Apache-2.0. Not affiliated with Apache KIE/Drools.
 - DRL import: `POST /api/import/drl` {"drl": "..."} converts Drools rules to Droplet rules.
 - SSO/OIDC: set DROPLET_OIDC_ISSUER, _CLIENT_ID, _CLIENT_SECRET, _REDIRECT; login at `/api/sso/login`; optional _ROLE and _ADMIN_GROUP.
 - Visual rule builder in UI: conditions + action rows build rule JSON.
+
+## Iterations 1-10
+CEP windows, explain/simulate, DMN persistence, rule packs + promotion, metrics,
+workspaces, webhooks, NL assistant, benchmark, TOTP 2FA + CI. See ITERATIONS.md.

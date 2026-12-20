@@ -58,3 +58,25 @@ class T2(unittest.TestCase):
         self.assertEqual(sso.role_for(cfg,{"groups":[]}),"viewer")
         os.environ.pop("DROPLET_OIDC_ISSUER",None)
         self.assertIsNone(sso.config())
+
+from droplet.cep import Window
+from droplet.insights import explain, simulate, draft_rule
+from droplet import totp as totp_mod
+
+class T3(unittest.TestCase):
+    def test_cep_window(self):
+        w = Window(seconds=60); w.add({"v":10}, ts=1000); w.add({"v":20}, ts=1030)
+        a = w.aggregate("v", now=1050)
+        self.assertEqual((a["count"], a["sum"], a["avg"]), (2, 30, 15))
+        self.assertEqual(w.aggregate("v", now=2000)["count"], 0)
+    def test_explain_simulate(self):
+        self.assertEqual(explain(RULES, {"x":9})["fired"], ["a","b"])
+        s = simulate(RULES, [{"x":9},{"x":1}])
+        self.assertEqual(s["fired_counts"]["a"], 1); self.assertIn("off", s["never_fired"])
+    def test_nl_draft(self):
+        r = draft_rule("when order.total > 1000 set order.tier to gold")
+        self.assertEqual(r["when"]["value"], 1000); self.assertEqual(r["then"][0]["value"], "gold")
+    def test_totp(self):
+        secret = totp_mod.new_secret()
+        self.assertTrue(totp_mod.verify(secret, totp_mod.code(secret)))
+        self.assertFalse(totp_mod.verify(secret, "000000") and totp_mod.code(secret) != "000000")

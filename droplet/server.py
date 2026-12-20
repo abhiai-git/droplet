@@ -7,7 +7,10 @@ from pathlib import Path
 from .engine import evaluate
 from .dmn import evaluate_table
 from .drl import parse_drl
-from . import sso
+from . import sso, cep, totp
+from .insights import explain, simulate, draft_rule
+import urllib.request, ipaddress, socket
+from urllib.parse import urlparse, parse_qs
 
 DB = os.environ.get("DROPLET_DB", "droplet.db")
 STATIC = Path(__file__).parent.parent / "static"
@@ -28,7 +31,18 @@ def db():
     CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, ts REAL, actor TEXT,
       action TEXT, detail TEXT);
     CREATE TABLE IF NOT EXISTS api_keys(id INTEGER PRIMARY KEY, name TEXT,
-      key_hash TEXT, role TEXT, created REAL);""")
+      key_hash TEXT, role TEXT, created REAL);
+    CREATE TABLE IF NOT EXISTS dmn_tables(id INTEGER PRIMARY KEY, name TEXT UNIQUE, body TEXT, updated REAL);
+    CREATE TABLE IF NOT EXISTS eval_history(id INTEGER PRIMARY KEY, ts REAL, actor TEXT, fired TEXT, ms REAL);
+    CREATE TABLE IF NOT EXISTS workspaces(id INTEGER PRIMARY KEY, name TEXT UNIQUE, created REAL);
+    CREATE TABLE IF NOT EXISTS webhooks(id INTEGER PRIMARY KEY, url TEXT, rule TEXT, created REAL);""")
+    for col, ddl in [("env","ALTER TABLE rules ADD COLUMN env TEXT DEFAULT 'prod'"),
+                     ("workspace","ALTER TABLE rules ADD COLUMN workspace TEXT DEFAULT 'default'"),
+                     ("totp","ALTER TABLE users ADD COLUMN totp TEXT"),
+                     ("totp_on","ALTER TABLE users ADD COLUMN totp_on INT DEFAULT 0")]:
+        tbl = "users" if col.startswith("totp") else "rules"
+        cols = [r[1] for r in c.execute(f"PRAGMA table_info({tbl})")]
+        if col not in cols: c.execute(ddl)
     return c
 
 def hash_pw(pw, salt=None):
@@ -67,6 +81,17 @@ def seed():
             c.execute("INSERT INTO rules(name,body,version,updated_by,updated) VALUES(?,?,1,'seed',?)",
                       (r["name"], json.dumps(r), time.time()))
     c.commit(); c.close()
+
+def _fire_webhook(url, payload):
+    try:
+        host = urlparse(url).hostname or ""
+        ip = ipaddress.ip_address(socket.gethostbyname(host))
+        if ip.is_private or ip.is_loopback:
+            if os.environ.get("DROPLET_ALLOW_PRIVATE_WEBHOOKS") != "1": return
+        req = urllib.request.Request(url, data=json.dumps(payload).encode(),
+            headers={"Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=3).read()
+    except Exception: pass
 
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
@@ -144,6 +169,29 @@ class H(BaseHTTPRequestHandler):
                 if not self.require(c, "admin"): return
                 rows = c.execute("SELECT id,username,role,created FROM users").fetchall()
                 return self.send_json(200, [dict(r) for r in rows])
+            if self.path.startswith("/api/cep/stats"):
+                if not self.require(c, "viewer"): return
+                q = parse_qs(urlparse(self.path).query)
+                return self.send_json(200, cep.stats(q.get("stream",["default"])[0], q.get("field",[None])[0]))
+            if self.path == "/api/metrics":
+                if not self.require(c, "viewer"): return
+                h = c.execute("SELECT COUNT(*) n, AVG(ms) avg_ms FROM eval_history").fetchone()
+                top = c.execute("SELECT fired, COUNT(*) n FROM eval_history GROUP BY fired ORDER BY n DESC LIMIT 10").fetchall()
+                return self.send_json(200, {"evaluations": h["n"], "avg_ms": h["avg_ms"] or 0,
+                    "rules": c.execute("SELECT COUNT(*) FROM rules").fetchone()[0],
+                    "top_fired": [dict(r) for r in top]})
+            if self.path == "/api/export":
+                if not self.require(c, "viewer"): return
+                rows = c.execute("SELECT body,env,workspace FROM rules").fetchall()
+                return self.send_json(200, {"pack": "droplet-rules", "version": 1,
+                    "rules": [dict(body=json.loads(r["body"]), env=r["env"], workspace=r["workspace"]) for r in rows]})
+            if self.path == "/api/workspaces":
+                if not self.require(c, "viewer"): return
+                return self.send_json(200, [dict(r) for r in c.execute("SELECT * FROM workspaces").fetchall()])
+            if self.path == "/api/dmn/tables":
+                if not self.require(c, "viewer"): return
+                return self.send_json(200, [dict(r, body=json.loads(r["body"])) for r in
+                    c.execute("SELECT name,body,updated FROM dmn_tables").fetchall()])
             if self.path == "/api/sso/login":
                 cfg = sso.config()
                 if not cfg: return self.send_json(501, {"error": "SSO not configured"})
@@ -186,6 +234,8 @@ class H(BaseHTTPRequestHandler):
             if self.path == "/api/login":
                 row = c.execute("SELECT * FROM users WHERE username=?",
                                 (data.get("username", ""),)).fetchone()
+                if row and row["totp_on"] and not totp.verify(row["totp"], data.get("totp","")):
+                    return self.send_json(401, {"error": "totp required/invalid"})
                 if not row or not check_pw(data.get("password", ""), row["pw"]):
                     audit(c, data.get("username", "?"), "login_failed"); c.commit()
                     return self.send_json(401, {"error": "invalid credentials"})
@@ -205,9 +255,15 @@ class H(BaseHTTPRequestHandler):
                 if not u: return
                 rules = data.get("rules")
                 if rules is None:
-                    rules = [json.loads(r["body"]) for r in
-                             c.execute("SELECT body FROM rules").fetchall()]
-                out = evaluate(rules, data.get("fact", {}))
+                    rules = [json.loads(r["body"]) for r in c.execute(
+                        "SELECT body FROM rules WHERE env=? AND workspace=?",
+                        (data.get("env","prod"), self.headers.get("X-Workspace","default"))).fetchall()]
+                _t0 = time.time(); out = evaluate(rules, data.get("fact", {}))
+                c.execute("INSERT INTO eval_history(ts,actor,fired,ms) VALUES(?,?,?,?)",
+                          (time.time(), u["username"], ",".join(out["fired"]), (time.time()-_t0)*1000))
+                for wh in c.execute("SELECT url,rule FROM webhooks").fetchall():
+                    if not wh["rule"] or wh["rule"] in out["fired"]:
+                        _fire_webhook(wh["url"], {"fired": out["fired"], "result": out["result"]})
                 audit(c, u["username"], "evaluate", ",".join(out["fired"])); c.commit()
                 return self.send_json(200, out)
             if self.path == "/api/rules":
@@ -255,6 +311,73 @@ class H(BaseHTTPRequestHandler):
                                   (rule["name"], json.dumps(rule), u["username"], time.time()))
                 audit(c, u["username"], "drl_import", str(len(imported))); c.commit()
                 return self.send_json(200, {"imported": [r["name"] for r in imported]})
+            if self.path == "/api/cep/ingest":
+                u = self.require(c, "editor")
+                if not u: return
+                ev = data.get("event", {})
+                if data.get("field"): ev["_agg_field"] = data["field"]
+                return self.send_json(200, cep.ingest(data.get("stream","default"), ev, data.get("window_seconds",300)))
+            if self.path in ("/api/explain", "/api/simulate", "/api/evaluate/batch"):
+                u = self.require(c, "viewer")
+                if not u: return
+                rules = data.get("rules") or [json.loads(r["body"]) for r in c.execute("SELECT body FROM rules WHERE env='prod'").fetchall()]
+                if self.path == "/api/explain": return self.send_json(200, explain(rules, data.get("fact", {})))
+                return self.send_json(200, simulate(rules, data.get("facts", [])))
+            if self.path == "/api/dmn/tables":
+                u = self.require(c, "editor")
+                if not u: return
+                t = data["table"]
+                c.execute("INSERT INTO dmn_tables(name,body,updated) VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET body=excluded.body,updated=excluded.updated",
+                          (t["name"], json.dumps(t), time.time()))
+                audit(c, u["username"], "dmn_table_save", t["name"]); c.commit()
+                return self.send_json(200, {"saved": t["name"]})
+            if self.path == "/api/import/pack":
+                u = self.require(c, "editor")
+                if not u: return
+                n = 0
+                for item in data.get("rules", []):
+                    rule = item.get("body", item)
+                    c.execute("INSERT INTO rules(name,body,version,updated_by,updated,env,workspace) VALUES(?,?,1,?,?,?,?) ON CONFLICT(name) DO UPDATE SET body=excluded.body,version=rules.version+1",
+                              (rule["name"], json.dumps(rule), u["username"], time.time(), item.get("env","prod"), item.get("workspace","default"))); n += 1
+                audit(c, u["username"], "pack_import", str(n)); c.commit()
+                return self.send_json(200, {"imported": n})
+            if self.path == "/api/promote":
+                u = self.require(c, "admin")
+                if not u: return
+                cur = c.execute("UPDATE rules SET env=? WHERE env=?", (data.get("to","prod"), data.get("from","dev")))
+                audit(c, u["username"], "promote", f"{data.get('from')}->{data.get('to')}"); c.commit()
+                return self.send_json(200, {"promoted": cur.rowcount})
+            if self.path == "/api/workspaces":
+                u = self.require(c, "admin")
+                if not u: return
+                c.execute("INSERT OR IGNORE INTO workspaces(name,created) VALUES(?,?)", (data["name"], time.time())); c.commit()
+                return self.send_json(201, {"workspace": data["name"]})
+            if self.path == "/api/webhooks":
+                u = self.require(c, "admin")
+                if not u: return
+                if urlparse(data.get("url","")).scheme not in ("http","https"):
+                    return self.send_json(400, {"error": "url must be http(s)"})
+                c.execute("INSERT INTO webhooks(url,rule,created) VALUES(?,?,?)", (data["url"], data.get("rule",""), time.time())); c.commit()
+                return self.send_json(201, {"ok": True})
+            if self.path == "/api/assistant/draft":
+                u = self.require(c, "viewer")
+                if not u: return
+                return self.send_json(200, draft_rule(data.get("text","")))
+            if self.path == "/api/2fa/setup":
+                u = self.require(c, "viewer")
+                if not u: return
+                secret = totp.new_secret()
+                c.execute("UPDATE users SET totp=? WHERE username=?", (secret, u["username"])); c.commit()
+                return self.send_json(200, {"secret": secret,
+                    "otpauth": f"otpauth://totp/Droplet:{u['username']}?secret={secret}&issuer=Droplet"})
+            if self.path == "/api/2fa/verify":
+                u = self.require(c, "viewer")
+                if not u: return
+                row = c.execute("SELECT totp FROM users WHERE username=?", (u["username"],)).fetchone()
+                if not row or not row["totp"] or not totp.verify(row["totp"], data.get("code","")):
+                    return self.send_json(400, {"error": "invalid code"})
+                c.execute("UPDATE users SET totp_on=1 WHERE username=?", (u["username"],)); c.commit()
+                return self.send_json(200, {"2fa": "enabled"})
             if self.path == "/api/api-keys":
                 u = self.require(c, "admin")
                 if not u: return
