@@ -66,6 +66,7 @@ body.enterprise button,body.enterprise .newbtn{background:#1d4ed8;box-shadow:non
  <div class="nav" onclick="ask('list policies')">⚖️ Policies</div><div class="nav" onclick="showTab('approvals')">✅ Approvals <span class="badge" id="apprCount"></span></div>
  <div class="nav" onclick="showTab('rbac')">🔐 RBAC</div>
  <h4>Rules</h4><div id="rules"></div>
+ <div class="nav" onclick="openSettings()">⚙️ Settings</div>
  <div class="user" id="who">not signed in</div>
 </aside>
 
@@ -121,6 +122,24 @@ body.enterprise button,body.enterprise .newbtn{background:#1d4ed8;box-shadow:non
   <button class="act" onclick="saveRole()">Save role</button>
   <h3 style="margin-top:16px">Approvals</h3><button class="ghost" onclick="approvals()">List</button><pre id="appr"></pre></div>
 </section></div>
+<div id="settings" style="display:none;position:fixed;inset:0;background:#020617d9;z-index:20;align-items:center;justify-content:center">
+ <div style="width:min(920px,94vw);height:min(640px,92vh);background:#0d1430;border:1px solid var(--line);border-radius:22px;display:grid;grid-template-columns:210px 1fr;overflow:hidden">
+  <div style="border-right:1px solid var(--line);padding:20px 12px;background:#0a1128">
+   <h3 style="margin:0 10px 16px">⚙️ Settings</h3>
+   <div class="nav on" onclick="setTab('general',this)">General</div>
+   <div class="nav" onclick="setTab('users',this)">Users</div>
+   <div class="nav" onclick="setTab('groups',this)">Groups</div>
+   <div class="nav" onclick="setTab('access',this)">Access & RBAC</div>
+   <div class="nav" onclick="setTab('sso',this)">SSO</div>
+   <div class="nav" onclick="setTab('integrations',this)">Integrations</div>
+   <div class="nav" onclick="setTab('approvals',this)">Approvals</div>
+  </div>
+  <div style="padding:22px;overflow:auto">
+   <div style="display:flex;justify-content:space-between"><h2 id="setTitle" style="margin:0">General</h2>
+   <button class="ghost" onclick="closeSettings()">✕</button></div>
+   <div id="setBody" style="margin-top:16px"></div>
+  </div>
+ </div></div>
 
 <script>
 let csrf="";
@@ -171,6 +190,42 @@ async function loadDashboard(){const d=await api("/api/dashboard");
   ctx.fillStyle="#eef2ff";ctx.font="13px system-ui";ctx.fillText(r.fired||"(none)",8,y+14);
   ctx.fillText(r.n,218+w,y+14)});
  $("dashRecent").innerHTML=d.recent.map(r=>`<div class="rule">${new Date(r.ts*1000).toLocaleTimeString()} · ${r.actor} · fired: ${r.fired||"—"} · ${r.ms.toFixed(1)}ms</div>`).join("")||"No evaluations yet"}
+let SET={};
+async function openSettings(){$("settings").style.display="flex";SET=await api("/api/settings");setTab("general")}
+function closeSettings(){$("settings").style.display="none"}
+function fld(label,key,ph=""){return `<label style="color:var(--mut);font-size:13px">${label}</label><input id="set-${key}" value="${SET[key]??""}" placeholder="${ph}">`}
+async function saveSettings(keys){const body={};keys.forEach(k=>body[k]=$("set-"+k).value);
+ await api("/api/settings",{method:"POST",body:JSON.stringify(body)});bubble("Settings saved ✓");openSettings()}
+async function setTab(name,el){document.querySelectorAll("#settings .nav").forEach(n=>n.classList.remove("on"));el?.classList.add("on");
+ $("setTitle").textContent=name[0].toUpperCase()+name.slice(1);const b=$("setBody");
+ if(name=="general")b.innerHTML=fld("Workspace name","workspace_name","Droplet")+fld("Default environment","default_env","prod")+
+  fld("Session hours","session_hours","8")+`<button class="act" onclick="saveSettings(['workspace_name','default_env','session_hours'])">Save</button>`;
+ if(name=="sso")b.innerHTML=fld("OIDC issuer","oidc_issuer","https://accounts.google.com")+fld("Client ID","oidc_client_id")+
+  fld("Client secret","oidc_client_secret","••••")+fld("Admin group claim","oidc_admin_group","droplet-admins")+
+  fld("Default role","oidc_default_role","viewer")+`<button class="act" onclick="saveSettings(['oidc_issuer','oidc_client_id','oidc_client_secret','oidc_admin_group','oidc_default_role'])">Save SSO</button>
+  <p style="color:var(--mut)">Env vars DROPLET_OIDC_* override. SCIM: POST /scim/v2/Users</p>`;
+ if(name=="integrations")b.innerHTML=`<p>LLM provider (env): <b>${SET._env_llm?.provider||"none — pattern fallback"}</b></p>`+
+  fld("LLM provider","llm_provider","openai | anthropic | bedrock")+fld("LLM model","llm_model")+
+  fld("Webhook URL","webhook_url","https://…")+fld("Slack channel","slack_channel")+
+  `<button class="act" onclick="saveSettings(['llm_provider','llm_model','webhook_url','slack_channel'])">Save</button>
+   <h3>API keys</h3><input id="keyName" placeholder="key name"><button class="ghost" onclick="makeKey()">Create key</button><pre id="keyOut"></pre>`;
+ if(name=="approvals")b.innerHTML=fld("Approval quorum","approval_quorum","1")+fld("Allow self-approve","allow_self_approve","no")+
+  `<button class="act" onclick="saveSettings(['approval_quorum','allow_self_approve'])">Save</button>`;
+ if(name=="users"){const us=await api("/api/users");
+  b.innerHTML=us.map(u=>`<div class="rule">👤 ${u.username} <span class="badge">${u.role}</span></div>`).join("")+
+  `<h3>Add user</h3><input id="nu" placeholder="username"><input id="np" type="password" placeholder="password (10+)">
+   <select id="nr"><option>viewer</option><option>editor</option><option>admin</option></select>
+   <button class="act" onclick="addUser()">Add</button>`}
+ if(name=="groups"){const gs=await api("/api/groups");
+  b.innerHTML=gs.map(g=>`<div class="rule">👥 ${g.name} <span class="badge">${g.role}</span><br><small>${g.members.join(", ")}</small></div>`).join("")+
+  `<h3>Add group</h3><input id="gn" placeholder="group name"><input id="gm" placeholder="members, comma separated">
+   <select id="gr"><option>viewer</option><option>editor</option><option>admin</option></select>
+   <button class="act" onclick="addGroup()">Save group</button>`}
+ if(name=="access"){const r=await api("/api/roles");
+  b.innerHTML=`<p style="color:var(--mut)">${r.permissions.length} permissions</p><pre>${JSON.stringify(r,null,2)}</pre>`}}
+async function addUser(){await api("/api/users",{method:"POST",body:JSON.stringify({username:$("nu").value,password:$("np").value,role:$("nr").value})});setTab("users")}
+async function addGroup(){await api("/api/groups",{method:"POST",body:JSON.stringify({name:$("gn").value,role:$("gr").value,members:$("gm").value.split(",").map(x=>x.trim()).filter(Boolean)})});setTab("groups")}
+async function makeKey(){$("keyOut").textContent=JSON.stringify(await api("/api/api-keys",{method:"POST",body:JSON.stringify({name:$("keyName").value,role:"viewer"})}),null,2)}
 function newChat(){location.reload()}
 async function saveRule(){await api("/api/rules",{method:"POST",body:JSON.stringify({rule:JSON.parse($("ruleJson").value)})});load();bubble("Rule saved ✓")}
 async function submitApproval(){const d=await api("/api/approvals",{method:"POST",body:JSON.stringify({rule:JSON.parse($("ruleJson").value)})});bubble("Submitted for approval #"+d.approval_id)}

@@ -83,6 +83,8 @@ def db():
     CREATE TABLE IF NOT EXISTS roles(name TEXT PRIMARY KEY, permissions TEXT);
     CREATE TABLE IF NOT EXISTS approvals(id INTEGER PRIMARY KEY, rule TEXT, body TEXT, requested_by TEXT, status TEXT, created REAL, decided_by TEXT);
     CREATE TABLE IF NOT EXISTS policies(id INTEGER PRIMARY KEY, name TEXT UNIQUE, body TEXT, version INT, updated REAL);
+    CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
+    CREATE TABLE IF NOT EXISTS groups(name TEXT PRIMARY KEY, role TEXT, members TEXT);
     CREATE TABLE IF NOT EXISTS test_suites(id INTEGER PRIMARY KEY, name TEXT UNIQUE, cases TEXT, updated REAL);
     CREATE TABLE IF NOT EXISTS webhooks(id INTEGER PRIMARY KEY, url TEXT, rule TEXT, created REAL);""")
     for col, ddl in [("env","ALTER TABLE rules ADD COLUMN env TEXT DEFAULT 'prod'"),
@@ -240,6 +242,17 @@ class H(BaseHTTPRequestHandler):
                 if not self.require(c, "admin"): return
                 rows = c.execute("SELECT * FROM audit ORDER BY id").fetchall()
                 return self.send_json(200, {"format":"ndjson-ready","events":[dict(r) for r in rows]})
+            if self.path == "/api/settings":
+                if not self.require(c, "admin"): return
+                out = {}
+                for r in c.execute("SELECT key,value FROM settings").fetchall():
+                    out[r["key"]] = "••••" if r["key"].endswith("_secret") else json.loads(r["value"])
+                out["_env_llm"] = llm_status()
+                return self.send_json(200, out)
+            if self.path == "/api/groups":
+                if not self.require(c, "admin"): return
+                return self.send_json(200, [dict(r, members=json.loads(r["members"] or "[]"))
+                                            for r in c.execute("SELECT * FROM groups").fetchall()])
             if self.path == "/api/me":
                 u, csrf = self.auth(c)
                 return self.send_json(200 if u else 401, u or {"error": "unauthorized"})
@@ -588,6 +601,22 @@ class H(BaseHTTPRequestHandler):
                           ("approved" if decision=="approve" else "rejected", u["username"], aid))
                 audit(c, u["username"], "approval_"+str(decision), row["rule"]); c.commit()
                 return self.send_json(200, {"status": decision})
+            if self.path == "/api/settings":
+                u = self.require(c, "admin")
+                if not u: return
+                for k, v in data.items():
+                    if k.endswith("_secret") and v in ("", "••••"): continue
+                    c.execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                              (k, json.dumps(v)))
+                audit(c, u["username"], "settings_update", ",".join(data.keys())); c.commit()
+                return self.send_json(200, {"ok": True})
+            if self.path == "/api/groups":
+                u = self.require(c, "admin")
+                if not u: return
+                c.execute("INSERT INTO groups(name,role,members) VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET role=excluded.role,members=excluded.members",
+                          (data["name"], data.get("role","viewer"), json.dumps(data.get("members",[]))))
+                audit(c, u["username"], "group_save", data["name"]); c.commit()
+                return self.send_json(200, {"ok": True})
             if self.path == "/scim/v2/Users":
                 u = self.require(c, "admin")
                 if not u: return
