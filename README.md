@@ -63,3 +63,8 @@ Note: SQLite = single instance. For multi-instance HA, move storage to Postgres 
 
 ## Policies (if/elif/else)
 Stored versioned in DB: `POST /api/policies`, `GET /api/policies`, `POST /api/policies/evaluate` {name, fact}. Example order-approval seeded.
+
+## Granular RBAC + approvals + SDKs
+16 resource:action permissions, builtin viewer/editor/admin, custom roles
+(`GET/POST /api/roles`), maker-checker approval workflow (`/api/approvals`,
+self-approval blocked), OpenAPI at `/api/openapi.json`, SDKs in `sdk/` (Python + JS).

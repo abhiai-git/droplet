@@ -47,6 +47,13 @@ then $o.setTier("gold"); end</textarea>
 <input id="totpCode" placeholder="6-digit code"><button class="ghost" onclick="verify2fa()">Enable 2FA</button></section>
 <section class="card"><h3>Policy (if / elif / else)</h3><textarea id="policy">{"name":"order-approval","branches":[{"when":{"field":"order.total","op":">","value":5000},"then":[{"set":"order.status","value":"manual-review"}]},{"when":{"field":"order.total","op":">","value":1000},"then":[{"set":"order.status","value":"manager-approve"}]}],"else":[{"set":"order.status","value":"auto-approve"}]}</textarea>
 <button onclick="savePolicy()">Save policy</button> <button class="ghost" onclick="runPolicy()">▶ Evaluate policy</button><pre id="polOut"></pre></section>
+<section class="card"><h3>RBAC</h3><button onclick="roles()">View roles & permissions</button><pre id="rbac"></pre>
+<input id="roleName" placeholder="custom role e.g. auditor">
+<input id="rolePerms" placeholder="permissions comma list e.g. rules:read,audit:read">
+<button class="ghost" onclick="saveRole()">Save custom role</button></section>
+<section class="card"><h3>Approvals (maker-checker)</h3>
+<button onclick="submitApproval()">Submit editor rule for approval</button>
+<button class="ghost" onclick="approvals()">List approvals</button><pre id="appr"></pre></section>
 </main><script>
 let csrf="";
 async function api(path,opts={}){opts.headers={"Content-Type":"application/json","X-CSRF":csrf,...(opts.headers||{})};
@@ -75,4 +82,8 @@ async function setup2fa(){twofa.textContent=JSON.stringify(await api("/api/2fa/s
 async function verify2fa(){twofa.textContent=JSON.stringify(await api("/api/2fa/verify",{method:"POST",body:JSON.stringify({code:totpCode.value})}),null,2)}
 async function savePolicy(){polOut.textContent=JSON.stringify(await api("/api/policies",{method:"POST",body:JSON.stringify({policy:JSON.parse(policy.value)})}))}
 async function runPolicy(){polOut.textContent=JSON.stringify(await api("/api/policies/evaluate",{method:"POST",body:JSON.stringify({policy:JSON.parse(policy.value),fact:JSON.parse(fact.value)})}),null,2)}
+async function roles(){rbac.textContent=JSON.stringify(await api("/api/roles"),null,2)}
+async function saveRole(){rbac.textContent=JSON.stringify(await api("/api/roles",{method:"POST",body:JSON.stringify({name:roleName.value,permissions:rolePerms.value.split(",").map(x=>x.trim())})}),null,2)}
+async function submitApproval(){appr.textContent=JSON.stringify(await api("/api/approvals",{method:"POST",body:JSON.stringify({rule:JSON.parse(ruleJson.value)})}),null,2)}
+async function approvals(){appr.textContent=JSON.stringify(await api("/api/approvals"),null,2)}
 addCond();newRule()</script></body></html>

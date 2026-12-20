@@ -91,3 +91,13 @@ class T4(unittest.TestCase):
         self.assertEqual(evaluate_policy(pol,{"order":{"total":6000}})["branch"],"if")
         self.assertEqual(evaluate_policy(pol,{"order":{"total":2000}})["result"]["order"]["status"],"manager-approve")
         self.assertEqual(evaluate_policy(pol,{"order":{"total":50}})["branch"],"else")
+
+from droplet.rbac import can
+class T5(unittest.TestCase):
+    def test_granular_rbac(self):
+        self.assertTrue(can("viewer", "evaluate"))
+        self.assertFalse(can("viewer", "rules:write"))
+        self.assertTrue(can("editor", "rules:write"))
+        self.assertFalse(can("editor", "users:manage"))
+        self.assertTrue(can("auditor", "audit:read", {"auditor": ["audit:read"]}))
+        self.assertFalse(can("auditor", "rules:write", {"auditor": ["audit:read"]}))

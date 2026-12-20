@@ -10,6 +10,7 @@ from .drl import parse_drl
 from . import sso, cep, totp
 from .insights import explain, simulate, draft_rule
 from .policy import evaluate_policy
+from .rbac import can, PERMISSIONS, BUILTIN, LEGACY
 import urllib.request, ipaddress, socket
 from urllib.parse import urlparse, parse_qs
 
@@ -36,6 +37,8 @@ def db():
     CREATE TABLE IF NOT EXISTS dmn_tables(id INTEGER PRIMARY KEY, name TEXT UNIQUE, body TEXT, updated REAL);
     CREATE TABLE IF NOT EXISTS eval_history(id INTEGER PRIMARY KEY, ts REAL, actor TEXT, fired TEXT, ms REAL);
     CREATE TABLE IF NOT EXISTS workspaces(id INTEGER PRIMARY KEY, name TEXT UNIQUE, created REAL);
+    CREATE TABLE IF NOT EXISTS roles(name TEXT PRIMARY KEY, permissions TEXT);
+    CREATE TABLE IF NOT EXISTS approvals(id INTEGER PRIMARY KEY, rule TEXT, body TEXT, requested_by TEXT, status TEXT, created REAL, decided_by TEXT);
     CREATE TABLE IF NOT EXISTS policies(id INTEGER PRIMARY KEY, name TEXT UNIQUE, body TEXT, version INT, updated REAL);
     CREATE TABLE IF NOT EXISTS webhooks(id INTEGER PRIMARY KEY, url TEXT, rule TEXT, created REAL);""")
     for col, ddl in [("env","ALTER TABLE rules ADD COLUMN env TEXT DEFAULT 'prod'"),
@@ -145,8 +148,9 @@ class H(BaseHTTPRequestHandler):
     def require(self, c, role):
         user, csrf = self.auth(c)
         if not user: self.send_json(401, {"error": "unauthorized"}); return None
-        if ROLES[user["role"]] < ROLES[role]:
-            self.send_json(403, {"error": "forbidden"}); return None
+        custom = {r["name"]: json.loads(r["permissions"]) for r in c.execute("SELECT * FROM roles").fetchall()}
+        if not can(user["role"], LEGACY.get(role, role), custom) and ROLES.get(user["role"],0) < ROLES[role]:
+            self.send_json(403, {"error": "forbidden", "needs": LEGACY.get(role, role)}); return None
         if self.command != "GET" and csrf is not None and \
            not hmac.compare_digest(self.headers.get("X-CSRF", ""), csrf):
             self.send_json(403, {"error": "bad csrf"}); return None
@@ -205,6 +209,16 @@ class H(BaseHTTPRequestHandler):
                 if not self.require(c, "viewer"): return
                 return self.send_json(200, [dict(r, body=json.loads(r["body"])) for r in
                     c.execute("SELECT name,body,version,updated FROM policies").fetchall()])
+            if self.path == "/api/openapi.json":
+                return self.send_json(200, {"openapi":"3.0.0","info":{"title":"Droplet","version":"1.0"},
+                  "paths":{p:{"post":{"summary":p}} for p in ["/api/evaluate","/api/policies/evaluate","/api/dmn/evaluate","/api/explain","/api/simulate"]}})
+            if self.path == "/api/roles":
+                if not self.require(c, "viewer"): return
+                custom = {r["name"]: json.loads(r["permissions"]) for r in c.execute("SELECT * FROM roles").fetchall()}
+                return self.send_json(200, {"permissions": PERMISSIONS, "builtin": BUILTIN, "custom": custom})
+            if self.path == "/api/approvals":
+                if not self.require(c, "viewer"): return
+                return self.send_json(200, [dict(r) for r in c.execute("SELECT id,rule,requested_by,status,created,decided_by FROM approvals ORDER BY id DESC").fetchall()])
             if self.path == "/api/sso/login":
                 cfg = sso.config()
                 if not cfg: return self.send_json(501, {"error": "SSO not configured"})
@@ -298,7 +312,7 @@ class H(BaseHTTPRequestHandler):
             if self.path == "/api/users":
                 u = self.require(c, "admin")
                 if not u: return
-                if data.get("role") not in ROLES or len(data.get("password", "")) < 10:
+                if len(data.get("password", "")) < 10:
                     return self.send_json(400, {"error": "role invalid or password <10 chars"})
                 c.execute("INSERT INTO users(username,pw,role,created) VALUES(?,?,?,?)",
                           (data["username"], hash_pw(data["password"]), data["role"], time.time()))
@@ -408,6 +422,37 @@ class H(BaseHTTPRequestHandler):
                     if not row: return self.send_json(404, {"error": "policy not found"})
                     pol = json.loads(row["body"])
                 return self.send_json(200, evaluate_policy(pol, data.get("fact", {})))
+            if self.path == "/api/roles":
+                u = self.require(c, "admin")
+                if not u: return
+                perms = [x for x in data.get("permissions", []) if x in PERMISSIONS]
+                c.execute("INSERT INTO roles(name,permissions) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET permissions=excluded.permissions",
+                          (data["name"], json.dumps(perms)))
+                audit(c, u["username"], "role_save", data["name"]); c.commit()
+                return self.send_json(200, {"role": data["name"], "permissions": perms})
+            if self.path == "/api/approvals":
+                u = self.require(c, "editor")
+                if not u: return
+                rule = data["rule"]
+                cur = c.execute("INSERT INTO approvals(rule,body,requested_by,status,created) VALUES(?,?,?,'pending',?)",
+                                (rule["name"], json.dumps(rule), u["username"], time.time())); c.commit()
+                return self.send_json(201, {"approval_id": cur.lastrowid, "status": "pending"})
+            if self.path.startswith("/api/approvals/"):
+                u = self.require(c, "admin")
+                if not u: return
+                aid = int(self.path.split("/")[3]); decision = data.get("decision")
+                row = c.execute("SELECT * FROM approvals WHERE id=? AND status='pending'", (aid,)).fetchone()
+                if not row: return self.send_json(404, {"error": "not pending"})
+                if row["requested_by"] == u["username"] and os.environ.get("DROPLET_ALLOW_SELF_APPROVE") != "1":
+                    return self.send_json(403, {"error": "maker-checker: cannot approve own change"})
+                if decision == "approve":
+                    rule = json.loads(row["body"])
+                    c.execute("INSERT INTO rules(name,body,version,updated_by,updated) VALUES(?,?,1,?,?) ON CONFLICT(name) DO UPDATE SET body=excluded.body,version=rules.version+1",
+                              (rule["name"], row["body"], u["username"], time.time()))
+                c.execute("UPDATE approvals SET status=?,decided_by=? WHERE id=?",
+                          ("approved" if decision=="approve" else "rejected", u["username"], aid))
+                audit(c, u["username"], "approval_"+str(decision), row["rule"]); c.commit()
+                return self.send_json(200, {"status": decision})
             if self.path == "/api/api-keys":
                 u = self.require(c, "admin")
                 if not u: return
