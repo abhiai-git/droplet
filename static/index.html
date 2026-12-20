@@ -146,9 +146,9 @@ border:1px solid rgba(255,255,255,.16);border-radius:32px;padding:36px;box-shado
   <button class="act" onclick="saveRole()">Save role</button>
   <h3 style="margin-top:16px">Approvals</h3><button class="ghost" onclick="approvals()">List</button><pre id="appr"></pre></div>
 </section></div>
-<div id="settings" style="display:none;position:fixed;inset:0;background:#020617d9;z-index:20;align-items:center;justify-content:center">
- <div style="width:min(920px,94vw);height:min(640px,92vh);background:#0d1430;border:1px solid var(--line);border-radius:22px;display:grid;grid-template-columns:210px 1fr;overflow:hidden">
-  <div style="border-right:1px solid var(--line);padding:20px 12px;background:#0a1128">
+<div id="settings" style="display:none;position:fixed;inset:0;background:rgba(245,245,247,.72);z-index:20;align-items:center;justify-content:center">
+ <div style="width:min(920px,94vw);height:min(640px,92vh);background:rgba(251,251,253,.92);border:1px solid var(--line);border-radius:22px;display:grid;grid-template-columns:210px 1fr;overflow:hidden">
+  <div style="border-right:1px solid var(--line);padding:20px 12px;background:rgba(245,245,247,.9)">
    <h3 style="margin:0 10px 16px">⚙️ Settings</h3>
    <div class="nav on" onclick="setTab('general',this)">General</div>
    <div class="nav" onclick="setTab('users',this)">Users</div>
@@ -210,8 +210,8 @@ async function loadDashboard(){const d=await api("/api/dashboard");
  const cv=$("dashChart"),ctx=cv.getContext("2d");ctx.clearRect(0,0,820,240);
  const rows=d.top_fired,max=Math.max(1,...rows.map(r=>r.n));
  rows.forEach((r,i)=>{const w=560*r.n/max,y=14+i*28;
-  ctx.fillStyle="#38bdf8";ctx.beginPath();ctx.roundRect(210,y,w,18,6);ctx.fill();
-  ctx.fillStyle="#eef2ff";ctx.font="13px system-ui";ctx.fillText(r.fired||"(none)",8,y+14);
+  ctx.fillStyle="#0071e3";ctx.beginPath();ctx.roundRect(210,y,w,18,6);ctx.fill();
+  ctx.fillStyle="#1d1d1f";ctx.font="13px system-ui";ctx.fillText(r.fired||"(none)",8,y+14);
   ctx.fillText(r.n,218+w,y+14)});
  $("dashRecent").innerHTML=d.recent.map(r=>`<div class="rule">${new Date(r.ts*1000).toLocaleTimeString()} · ${r.actor} · fired: ${r.fired||"—"} · ${r.ms.toFixed(1)}ms</div>`).join("")||"No evaluations yet"}
 let SET={};
