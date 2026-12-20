@@ -8,6 +8,7 @@ from .engine import evaluate, CompiledRules
 from .llm import llm_draft, llm_status
 from .ruletests import run_suite
 from .analysis import analyze
+from .mapping import apply_mapping
 from .dmn import evaluate_table
 from .drl import parse_drl
 from . import sso, cep, totp
@@ -83,6 +84,7 @@ def db():
     CREATE TABLE IF NOT EXISTS roles(name TEXT PRIMARY KEY, permissions TEXT);
     CREATE TABLE IF NOT EXISTS approvals(id INTEGER PRIMARY KEY, rule TEXT, body TEXT, requested_by TEXT, status TEXT, created REAL, decided_by TEXT);
     CREATE TABLE IF NOT EXISTS policies(id INTEGER PRIMARY KEY, name TEXT UNIQUE, body TEXT, version INT, updated REAL);
+    CREATE TABLE IF NOT EXISTS mappings(name TEXT PRIMARY KEY, mapping TEXT, transforms TEXT);
     CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
     CREATE TABLE IF NOT EXISTS groups(name TEXT PRIMARY KEY, role TEXT, members TEXT);
     CREATE TABLE IF NOT EXISTS test_suites(id INTEGER PRIMARY KEY, name TEXT UNIQUE, cases TEXT, updated REAL);
@@ -242,6 +244,10 @@ class H(BaseHTTPRequestHandler):
                 if not self.require(c, "admin"): return
                 rows = c.execute("SELECT * FROM audit ORDER BY id").fetchall()
                 return self.send_json(200, {"format":"ndjson-ready","events":[dict(r) for r in rows]})
+            if self.path == "/api/mappings":
+                if not self.require(c, "viewer"): return
+                return self.send_json(200, [dict(r, mapping=json.loads(r["mapping"]), transforms=json.loads(r["transforms"] or "{}"))
+                                            for r in c.execute("SELECT * FROM mappings").fetchall()])
             if self.path == "/api/settings":
                 if not self.require(c, "admin"): return
                 out = {}
@@ -258,7 +264,12 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json(200 if u else 401, u or {"error": "unauthorized"})
             if self.path == "/api/rules":
                 if not self.require(c, "viewer"): return
-                rows = c.execute("SELECT id,name,body,version,updated_by,updated,status FROM rules ORDER BY name").fetchall()
+                q = parse_qs(urlparse(self.path).query)
+                search = "%" + q.get("q", [""])[0] + "%"
+                limit = min(int(q.get("limit", ["200"])[0]), 1000)
+                offset = int(q.get("offset", ["0"])[0])
+                rows = c.execute("SELECT id,name,body,version,updated_by,updated,status FROM rules WHERE name LIKE ? ORDER BY name LIMIT ? OFFSET ?",
+                                 (search, limit, offset)).fetchall()
                 return self.send_json(200, [dict(r, body=json.loads(r["body"])) for r in rows])
             if self.path.startswith("/api/rules/") and self.path.endswith("/versions"):
                 if not self.require(c, "viewer"): return
@@ -402,7 +413,11 @@ class H(BaseHTTPRequestHandler):
                     rules = [json.loads(r["body"]) for r in c.execute(
                         "SELECT body FROM rules WHERE env=? AND workspace=? AND status='active'",
                         (data.get("env","prod"), self.headers.get("X-Workspace","default"))).fetchall()]
-                _t0 = time.time(); out = evaluate(rules, data.get("fact", {}))
+                fact = data.get("fact", {})
+                if data.get("mapping"):
+                    m = c.execute("SELECT * FROM mappings WHERE name=?", (data["mapping"],)).fetchone()
+                    if m: fact = apply_mapping(fact, json.loads(m["mapping"]), json.loads(m["transforms"] or "{}"))
+                _t0 = time.time(); out = evaluate(rules, fact)
                 c.execute("INSERT INTO eval_history(ts,actor,fired,ms) VALUES(?,?,?,?)",
                           (time.time(), u["username"], ",".join(out["fired"]), (time.time()-_t0)*1000))
                 for wh in c.execute("SELECT url,rule FROM webhooks").fetchall():
@@ -601,6 +616,13 @@ class H(BaseHTTPRequestHandler):
                           ("approved" if decision=="approve" else "rejected", u["username"], aid))
                 audit(c, u["username"], "approval_"+str(decision), row["rule"]); c.commit()
                 return self.send_json(200, {"status": decision})
+            if self.path == "/api/mappings":
+                u = self.require(c, "editor")
+                if not u: return
+                c.execute("INSERT INTO mappings(name,mapping,transforms) VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET mapping=excluded.mapping,transforms=excluded.transforms",
+                          (data["name"], json.dumps(data.get("mapping",{})), json.dumps(data.get("transforms",{}))))
+                audit(c, u["username"], "mapping_save", data["name"]); c.commit()
+                return self.send_json(200, {"ok": True})
             if self.path == "/api/settings":
                 u = self.require(c, "admin")
                 if not u: return

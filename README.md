@@ -100,6 +100,35 @@ One-click configs included: **Render** (`render.yaml`, persistent disk), **Fly.i
 
 Most settings are also editable in the **⚙️ Settings** admin panel. Secrets are masked on read.
 
+## Configuring a rule
+
+<img src="docs/configuring.gif" width="760" alt="Configuring a rule in Droplet">
+
+## Scale: millions of rules
+
+Honest answer: no engine evaluates millions of rules per fact — you partition.
+Droplet's model: **workspaces** (tenant/domain) × **environments** (dev/prod) ×
+**status** (only active rules evaluate) × **field index** (rules whose required
+fields are absent are never tested) × search/pagination (`GET /api/rules?q=&limit=&offset=`).
+Compile once with `CompiledRules`, evaluate many; shard by workspace across
+Postgres-backed replicas. Typical production shape: thousands of active rules
+per workspace, millions stored across tenants/versions/history.
+
+## Custom field mapping
+
+Each source system names fields differently. Define a mapping once, reuse per
+rule/policy evaluation — with transforms (number/int/bool/upper/lower/scale):
+
+```bash
+curl -X POST localhost:8080/api/mappings -H 'X-API-Key: drop_…' -d '{
+  "name": "amex-feed",
+  "mapping": {"order_total_cents": "order.total", "cust_age": "customer.age_days"},
+  "transforms": {"order.total": {"type": "scale", "factor": 0.01}}}'
+
+curl -X POST localhost:8080/api/evaluate -H 'X-API-Key: drop_…'   -d '{"mapping": "amex-feed", "fact": {"order_total_cents": 600000, "cust_age": 5}}'
+# cents → dollars, fields canonicalized, rules fire on order.total
+```
+
 ## Concepts
 
 ### Rules
