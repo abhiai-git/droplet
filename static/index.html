@@ -59,7 +59,8 @@ button.ghost{background:#1b2954;color:var(--txt);border:0;border-radius:11px;pad
  <div class="brand"><img src="/logo.webp"><div><b>Droplet</b><small>rules that flow</small></div></div>
  <button class="newbtn" onclick="newChat()">＋ New decision</button>
  <div class="nav on">💬 Assistant</div><div class="nav" onclick="ask('list rules')">📚 Library</div>
- <div class="nav" onclick="ask('list policies')">⚖️ Policies</div><div class="nav" onclick="showTab('rbac')">🔐 RBAC</div>
+ <div class="nav" onclick="ask('list policies')">⚖️ Policies</div><div class="nav" onclick="showTab('approvals')">✅ Approvals <span class="badge" id="apprCount"></span></div>
+ <div class="nav" onclick="showTab('rbac')">🔐 RBAC</div>
  <h4>Rules</h4><div id="rules"></div>
  <div class="user" id="who">not signed in</div>
 </aside>
@@ -86,6 +87,7 @@ button.ghost{background:#1b2954;color:var(--txt);border:0;border-radius:11px;pad
 <section class="panel">
  <div class="tabs"><span class="tab on" onclick="showTab('editor',this)">Editor</span>
  <span class="tab" onclick="showTab('test',this)">Test</span>
+ <span class="tab" onclick="showTab('approvals',this)">Approvals</span>
  <span class="tab" onclick="showTab('rbac',this)">RBAC</span></div>
  <div id="tab-editor" class="card"><h3>Rule editor</h3><textarea class="ta" id="ruleJson"></textarea>
   <button class="act" onclick="saveRule()">Save</button> <button class="ghost" onclick="submitApproval()">Submit for approval</button>
@@ -96,6 +98,9 @@ button.ghost{background:#1b2954;color:var(--txt);border:0;border-radius:11px;pad
   <textarea class="ta" id="fact">{"order":{"total":6000},"customer":{"age_days":5}}</textarea>
   <button class="act" onclick="run()">▶ Evaluate</button> <button class="ghost" onclick="explain()">Explain</button>
   <pre id="out"></pre><h3>Metrics</h3><button class="ghost" onclick="metrics()">Refresh</button><pre id="met"></pre></div>
+ <div id="tab-approvals" class="card" style="display:none"><h3>Approval queue</h3>
+  <p style="color:var(--mut);font-size:13px">Maker-checker: you cannot approve your own change.</p>
+  <button class="ghost" onclick="approvals()">Refresh queue</button><div id="queue"></div></div>
  <div id="tab-rbac" class="card" style="display:none"><h3>Roles & permissions</h3>
   <button class="ghost" onclick="roles()">View</button><pre id="rbac"></pre>
   <input id="roleName" placeholder="custom role e.g. auditor">
@@ -110,11 +115,11 @@ const $=id=>document.getElementById(id);
 async function api(path,opts={}){opts.headers={"Content-Type":"application/json","X-CSRF":csrf,...(opts.headers||{})};
  const r=await fetch(path,opts);const d=await r.json();if(!r.ok)throw new Error(d.error||r.status);return d}
 async function login(){try{const d=await api("/api/login",{method:"POST",body:JSON.stringify({username:$("u").value,password:$("p").value})});
- csrf=d.csrf;$("who").textContent="👤 "+d.username+" · "+d.role;$("login").style.display="none";load()}catch(e){$("loginMsg").textContent=e.message}}
+ csrf=d.csrf;approvals().catch(()=>{});$("who").textContent="👤 "+d.username+" · "+d.role;$("login").style.display="none";load()}catch(e){$("loginMsg").textContent=e.message}}
 async function load(){const rs=await api("/api/rules");$("rules").innerHTML=rs.map(r=>
  `<div class="rule" onclick='edit(${JSON.stringify(JSON.stringify(r.body))})'>${r.name} <span class="badge">v${r.version}</span></div>`).join("")}
 function edit(s){$("ruleJson").value=JSON.stringify(JSON.parse(s),null,2);showTab("editor")}
-function showTab(name,el){["editor","test","rbac"].forEach(t=>$("tab-"+t).style.display=t==name?"block":"none");
+function showTab(name,el){["editor","test","approvals","rbac"].forEach(t=>$("tab-"+t).style.display=t==name?"block":"none");
  document.querySelectorAll(".tab").forEach(t=>t.classList.toggle("on",t.textContent.toLowerCase()==name))}
 function bubble(text,me,artifact){$("hello")?.remove();
  const d=document.createElement("div");d.className="msg"+(me?" me":"");
@@ -137,7 +142,15 @@ async function explain(){$("out").textContent=JSON.stringify(await api("/api/exp
 async function metrics(){$("met").textContent=JSON.stringify(await api("/api/metrics"),null,2)}
 async function roles(){$("rbac").textContent=JSON.stringify(await api("/api/roles"),null,2)}
 async function saveRole(){$("rbac").textContent=JSON.stringify(await api("/api/roles",{method:"POST",body:JSON.stringify({name:$("roleName").value,permissions:$("rolePerms").value.split(",").map(x=>x.trim())})}),null,2)}
-async function approvals(){$("appr").textContent=JSON.stringify(await api("/api/approvals"),null,2)}
+async function approvals(){const rows=await api("/api/approvals");
+ $("apprCount").textContent=rows.filter(r=>r.status=="pending").length||"";
+ $("queue").innerHTML=rows.map(r=>`<div class="rule"><b>#${r.id} ${r.rule}</b> <span class="badge">${r.status}</span><br>
+ <small>by ${r.requested_by} · current v${r.current_version}</small>
+ <pre>proposed: ${JSON.stringify(r.proposed.when)} → ${JSON.stringify(r.proposed.then)}</pre>
+ ${r.status=="pending"?`<button class="act" onclick="decide(${r.id},'approve')">Approve</button>
+ <button class="ghost" onclick="decide(${r.id},'reject')">Reject</button>`:""}</div>`).join("")||"Queue empty"}
+async function decide(id,decision){try{await api("/api/approvals/"+id,{method:"POST",body:JSON.stringify({decision})});
+ bubble(`Approval #${id} ${decision}d ✓`);approvals();load()}catch(e){bubble("⚠ "+e.message)}}
 $("ruleJson").value=JSON.stringify({name:"my-rule",salience:0,enabled:true,when:{field:"order.total",op:">",value:100},then:[{flag:"order.big"}]},null,2);
 $("policy").value=JSON.stringify({name:"order-approval",branches:[{when:{field:"order.total",op:">",value:5000},then:[{set:"order.status",value:"manual-review"}]},{when:{field:"order.total",op:">",value:1000},then:[{set:"order.status",value:"manager-approve"}]}],else:[{set:"order.status",value:"auto-approve"}]},null,2);
 </script></body></html>

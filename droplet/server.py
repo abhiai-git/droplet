@@ -223,7 +223,14 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json(200, {"permissions": PERMISSIONS, "builtin": BUILTIN, "custom": custom})
             if self.path == "/api/approvals":
                 if not self.require(c, "viewer"): return
-                return self.send_json(200, [dict(r) for r in c.execute("SELECT id,rule,requested_by,status,created,decided_by FROM approvals ORDER BY id DESC").fetchall()])
+                rows = []
+                for r in c.execute("SELECT * FROM approvals ORDER BY id DESC").fetchall():
+                    cur = c.execute("SELECT body,version FROM rules WHERE name=?", (r["rule"],)).fetchone()
+                    rows.append({**{k: r[k] for k in ("id","rule","requested_by","status","created","decided_by")},
+                                 "proposed": json.loads(r["body"]),
+                                 "current": json.loads(cur["body"]) if cur else None,
+                                 "current_version": cur["version"] if cur else 0})
+                return self.send_json(200, rows)
             if self.path == "/api/sso/login":
                 cfg = sso.config()
                 if not cfg: return self.send_json(501, {"error": "SSO not configured"})
