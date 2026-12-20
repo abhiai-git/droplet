@@ -7,6 +7,7 @@ from pathlib import Path
 from .engine import evaluate, CompiledRules
 from .llm import llm_draft, llm_status
 from .ruletests import run_suite
+from .analysis import analyze
 from .dmn import evaluate_table
 from .drl import parse_drl
 from . import sso, cep, totp
@@ -87,8 +88,10 @@ def db():
     for col, ddl in [("env","ALTER TABLE rules ADD COLUMN env TEXT DEFAULT 'prod'"),
                      ("workspace","ALTER TABLE rules ADD COLUMN workspace TEXT DEFAULT 'default'"),
                      ("totp","ALTER TABLE users ADD COLUMN totp TEXT"),
-                     ("totp_on","ALTER TABLE users ADD COLUMN totp_on INT DEFAULT 0")]:
-        tbl = "users" if col.startswith("totp") else "rules"
+                     ("totp_on","ALTER TABLE users ADD COLUMN totp_on INT DEFAULT 0"),
+                     ("approvals_needed","ALTER TABLE approvals ADD COLUMN approvals_needed INT DEFAULT 1"),
+                     ("approved_by","ALTER TABLE approvals ADD COLUMN approved_by TEXT DEFAULT ''")]:
+        tbl = "users" if col.startswith("totp") else "approvals" if col in ("approvals_needed","approved_by") else "rules"
         cols = [r[1] for r in c.execute(f"PRAGMA table_info({tbl})")]
         if col not in cols: c.execute(ddl)
     return c
@@ -219,6 +222,24 @@ class H(BaseHTTPRequestHandler):
                 self.send_header("Content-Length", str(len(data))); self.end_headers()
                 return self.wfile.write(data)
             if self.path == "/api/health": return self.send_json(200, {"ok": True, "app": "droplet", "llm": llm_status()})
+            if self.path == "/metrics":
+                n = c.execute("SELECT COUNT(*) FROM eval_history").fetchone()[0]
+                active = c.execute("SELECT COUNT(*) FROM rules WHERE status='active'").fetchone()[0]
+                pend = c.execute("SELECT COUNT(*) FROM approvals WHERE status='pending'").fetchone()[0]
+                body = (f"# TYPE droplet_evaluations_total counter\ndroplet_evaluations_total {n}\n"
+                        f"# TYPE droplet_active_rules gauge\ndroplet_active_rules {active}\n"
+                        f"# TYPE droplet_pending_approvals gauge\ndroplet_pending_approvals {pend}\n").encode()
+                self.send_response(200); self.send_header("Content-Type","text/plain")
+                self.send_header("Content-Length",str(len(body))); self.end_headers()
+                return self.wfile.write(body)
+            if self.path == "/api/analyze":
+                if not self.require(c, "viewer"): return
+                rules = [json.loads(r["body"]) for r in c.execute("SELECT body FROM rules WHERE status='active'").fetchall()]
+                return self.send_json(200, analyze(rules))
+            if self.path == "/api/audit/export":
+                if not self.require(c, "admin"): return
+                rows = c.execute("SELECT * FROM audit ORDER BY id").fetchall()
+                return self.send_json(200, {"format":"ndjson-ready","events":[dict(r) for r in rows]})
             if self.path == "/api/me":
                 u, csrf = self.auth(c)
                 return self.send_json(200 if u else 401, u or {"error": "unauthorized"})
@@ -551,6 +572,15 @@ class H(BaseHTTPRequestHandler):
                 if row["requested_by"] == u["username"] and os.environ.get("DROPLET_ALLOW_SELF_APPROVE") != "1":
                     return self.send_json(403, {"error": "maker-checker: cannot approve own change"})
                 if decision == "approve":
+                    quorum = int(os.environ.get("DROPLET_APPROVAL_QUORUM", "1"))
+                    approvers = [x for x in (row["approved_by"] or "").split(",") if x]
+                    if u["username"] in approvers:
+                        return self.send_json(403, {"error": "already approved by you"})
+                    approvers.append(u["username"])
+                    if len(approvers) < quorum:
+                        c.execute("UPDATE approvals SET approved_by=? WHERE id=?", (",".join(approvers), aid))
+                        audit(c, u["username"], "approval_partial", f"{row['rule']} {len(approvers)}/{quorum}"); c.commit()
+                        return self.send_json(200, {"status": "pending", "approvals": len(approvers), "quorum": quorum})
                     rule = json.loads(row["body"])
                     c.execute("INSERT INTO rules(name,body,version,updated_by,updated) VALUES(?,?,1,?,?) ON CONFLICT(name) DO UPDATE SET body=excluded.body,version=rules.version+1",
                               (rule["name"], row["body"], u["username"], time.time()))
@@ -558,6 +588,15 @@ class H(BaseHTTPRequestHandler):
                           ("approved" if decision=="approve" else "rejected", u["username"], aid))
                 audit(c, u["username"], "approval_"+str(decision), row["rule"]); c.commit()
                 return self.send_json(200, {"status": decision})
+            if self.path == "/scim/v2/Users":
+                u = self.require(c, "admin")
+                if not u: return
+                name = data.get("userName"); role = data.get("role", "viewer")
+                if role not in ROLES: role = "viewer"
+                c.execute("INSERT INTO users(username,pw,role,created) VALUES(?,?,?,?) ON CONFLICT(username) DO UPDATE SET role=excluded.role",
+                          (name, hash_pw(secrets.token_urlsafe(24)), role, time.time()))
+                audit(c, u["username"], "scim_provision", name); c.commit()
+                return self.send_json(201, {"userName": name, "role": role, "active": True})
             if self.path == "/api/chat":
                 u = self.require(c, "viewer")
                 if not u: return
