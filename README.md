@@ -40,3 +40,9 @@ security headers (CSP, frame-deny, nosniff) · 1MB body cap.
 DMN decision tables · DRL import · CEP windows · SSO/OIDC · clustering · rule simulation/backtesting.
 
 Apache-2.0. Not affiliated with Apache KIE/Drools.
+
+## DMN, DRL import, SSO, visual builder
+- DMN: `POST /api/dmn/evaluate` {table, fact}; hit policies FIRST/UNIQUE/COLLECT; cells `-`, `>100`, `1..10`, `in:a,b`.
+- DRL import: `POST /api/import/drl` {"drl": "..."} converts Drools rules to Droplet rules.
+- SSO/OIDC: set DROPLET_OIDC_ISSUER, _CLIENT_ID, _CLIENT_SECRET, _REDIRECT; login at `/api/sso/login`; optional _ROLE and _ADMIN_GROUP.
+- Visual rule builder in UI: conditions + action rows build rule JSON.
