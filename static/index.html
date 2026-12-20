@@ -1,8 +1,8 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8">
+<!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Droplet — rules that flow</title><link rel="icon" href="/logo.webp"><style>
-:root{--bg:#0a0f22;--side:#0d1430;--card:#111a3d;--line:#223064;--txt:#eef2ff;--mut:#93a5d4;--acc:#38bdf8}
-*{box-sizing:border-box}body{margin:0;font:15px/1.55 Inter,system-ui,sans-serif;background:var(--bg);color:var(--txt);height:100vh;overflow:hidden}
+:root{color-scheme:dark;--bg:#050914;--side:#0d1430;--card:#111a3d;--line:#223064;--txt:#eef2ff;--mut:#93a5d4;--acc:#38bdf8}
+*{box-sizing:border-box}body{background:#050914;margin:0;font:15px/1.55 Inter,system-ui,sans-serif;background:var(--bg);color:var(--txt);height:100vh;overflow:hidden}
 .app{display:grid;grid-template-columns:270px 1fr 380px;height:100vh}
 /* sidebar — OpenWebUI intuition */
 aside{background:var(--side);border-right:1px solid var(--line);padding:16px 12px;display:flex;flex-direction:column;gap:6px}
@@ -46,8 +46,8 @@ button.ghost{background:#1b2954;color:var(--txt);border:0;border-radius:11px;pad
 #login{position:fixed;inset:0;background:#070d24ee;display:flex;align-items:center;justify-content:center;z-index:9}
 .login-card{width:360px;text-align:center;background:var(--card);border:1px solid var(--line);border-radius:24px;padding:30px}
 .login-card img{width:88px;height:88px;border-radius:24px}
-body.enterprise{--bg:#f4f6fa;--side:#fff;--card:#fff;--line:#d7dee9;--txt:#14213d;--mut:#5b6b82;--acc:#1d4ed8}
-body.enterprise main{background:#f4f6fa}body.enterprise .hello img,body.enterprise .brand img{filter:grayscale(.4)}
+body.enterprise{--bg:#0b0f1a;--side:#0e1424;--card:#121a2e;--line:#26324d;--txt:#e8edf7;--mut:#8fa0bd;--acc:#60a5fa}
+body.enterprise main{background:#0b0f1a}body.enterprise .hello img,body.enterprise .brand img{filter:grayscale(.4)}
 body.enterprise button,body.enterprise .newbtn{background:#1d4ed8;box-shadow:none}
 @media(max-width:1100px){.app{grid-template-columns:230px 1fr}.panel{display:none}}
 @media(max-width:700px){.app{grid-template-columns:1fr}aside{display:none}}
