@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: droplet
+    runtime: docker
+    plan: starter
+    healthCheckPath: /api/health
+    envVars:
+      - key: DROPLET_ADMIN_PASSWORD
+        generateValue: true
+      - key: DROPLET_DB
+        value: /data/droplet.db
+    disk:
+      name: data
+      mountPath: /data
+      sizeGB: 1

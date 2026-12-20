@@ -50,3 +50,11 @@ Apache-2.0. Not affiliated with Apache KIE/Drools.
 ## Iterations 1-10
 CEP windows, explain/simulate, DMN persistence, rule packs + promotion, metrics,
 workspaces, webhooks, NL assistant, benchmark, TOTP 2FA + CI. See ITERATIONS.md.
+
+## Deploy in minutes
+- Render: connect repo, Blueprint uses render.yaml (persistent disk + generated admin password)
+- Fly.io: `fly launch --copy-config && fly volumes create data --size 1 && fly secrets set DROPLET_ADMIN_PASSWORD=... && fly deploy`
+- Railway/Heroku-style: Procfile included, set DROPLET_ADMIN_PASSWORD
+- Any VM/VPS: `docker compose up -d`
+- AWS/GCP/Azure: push image to ECR/Artifact Registry/ACR, run on ECS/Cloud Run/Container Apps with a persistent volume for /data
+Note: SQLite = single instance. For multi-instance HA, move storage to Postgres (roadmap).
