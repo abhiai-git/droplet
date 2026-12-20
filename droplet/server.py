@@ -4,7 +4,9 @@ DROPLET_ADMIN_USER, DROPLET_ADMIN_PASSWORD)"""
 import hashlib, hmac, json, os, secrets, sqlite3, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from .engine import evaluate
+from .engine import evaluate, CompiledRules
+from .llm import llm_draft
+from .ruletests import run_suite
 from .dmn import evaluate_table
 from .drl import parse_drl
 from . import sso, cep, totp
@@ -19,8 +21,45 @@ STATIC = Path(__file__).parent.parent / "static"
 ROLES = {"viewer": 1, "editor": 2, "admin": 3}
 _hits = {}
 
+class _PGRow(dict):
+    def __getitem__(self, k):
+        return list(self.values())[k] if isinstance(k, int) else super().__getitem__(k)
+class _PGCursor:
+    def __init__(self, cur): self.cur = cur
+    def fetchone(self):
+        r = self.cur.fetchone(); return _PGRow(r) if r else None
+    def fetchall(self): return [_PGRow(r) for r in self.cur.fetchall()]
+class _PG:
+    """Postgres adapter (DATABASE_URL=postgres://...) — same SQL surface as sqlite path."""
+    def __init__(self, url):
+        import psycopg
+        from psycopg.rows import dict_row
+        self.conn = psycopg.connect(url, row_factory=dict_row, autocommit=False)
+    def execute(self, sql, params=()):
+        if sql.strip().upper().startswith("PRAGMA"):
+            # emulate table_info with column names in position 1
+            tbl = sql.split("(")[1].split(")")[0]
+            cur = self.conn.cursor()
+            cur.execute("SELECT column_name FROM information_schema.columns WHERE table_name=%s", (tbl,))
+            rows = [(0, r["column_name"]) for r in cur.fetchall()]
+            class C:
+                def fetchall(self): return rows
+                def fetchone(self): return rows[0] if rows else None
+            return C()
+        sql = sql.replace("INTEGER PRIMARY KEY", "SERIAL PRIMARY KEY").replace("?", "%s")
+        cur = self.conn.cursor(); cur.execute(sql, params); return _PGCursor(cur)
+    def executescript(self, script):
+        for stmt in script.split(";"):
+            if stmt.strip(): self.execute(stmt)
+    def commit(self): self.conn.commit()
+    def close(self): self.conn.close()
+
 def db():
-    c = sqlite3.connect(DB); c.row_factory = sqlite3.Row
+    url = os.environ.get("DATABASE_URL", "")
+    if url.startswith(("postgres://", "postgresql://")):
+        c = _PG(url)
+    else:
+        c = sqlite3.connect(DB); c.row_factory = sqlite3.Row
     cols = [r[1] for r in c.execute("PRAGMA table_info(rules)")]
     if cols and "status" not in cols:
         c.execute("ALTER TABLE rules ADD COLUMN status TEXT DEFAULT 'active'")
@@ -43,6 +82,7 @@ def db():
     CREATE TABLE IF NOT EXISTS roles(name TEXT PRIMARY KEY, permissions TEXT);
     CREATE TABLE IF NOT EXISTS approvals(id INTEGER PRIMARY KEY, rule TEXT, body TEXT, requested_by TEXT, status TEXT, created REAL, decided_by TEXT);
     CREATE TABLE IF NOT EXISTS policies(id INTEGER PRIMARY KEY, name TEXT UNIQUE, body TEXT, version INT, updated REAL);
+    CREATE TABLE IF NOT EXISTS test_suites(id INTEGER PRIMARY KEY, name TEXT UNIQUE, cases TEXT, updated REAL);
     CREATE TABLE IF NOT EXISTS webhooks(id INTEGER PRIMARY KEY, url TEXT, rule TEXT, created REAL);""")
     for col, ddl in [("env","ALTER TABLE rules ADD COLUMN env TEXT DEFAULT 'prod'"),
                      ("workspace","ALTER TABLE rules ADD COLUMN workspace TEXT DEFAULT 'default'"),
@@ -62,8 +102,12 @@ def check_pw(pw, stored):
     return hmac.compare_digest(hash_pw(pw, stored.split("$")[0]), stored)
 
 def audit(c, actor, action, detail=""):
+    prev = c.execute("SELECT detail FROM audit ORDER BY id DESC LIMIT 1").fetchone()
+    prev_hash = prev["detail"].rsplit("|h:", 1)[-1] if prev and "|h:" in prev["detail"] else "genesis"
+    ts = time.time()
+    h = hashlib.sha256(f"{prev_hash}|{ts}|{actor}|{action}|{detail}".encode()).hexdigest()[:16]
     c.execute("INSERT INTO audit(ts,actor,action,detail) VALUES(?,?,?,?)",
-              (time.time(), actor, action, detail[:500]))
+              (ts, actor, action, detail[:460] + "|h:" + h))
 
 def seed():
     c = db()
@@ -505,7 +549,8 @@ class H(BaseHTTPRequestHandler):
                 msg = (data.get("message") or "").strip()
                 rules = [json.loads(r["body"]) for r in c.execute("SELECT body FROM rules WHERE status='active'").fetchall()]
                 if msg.lower().startswith(("when ", "create rule", "make rule")):
-                    draft = draft_rule(msg.replace("create rule","").replace("make rule","").strip())
+                    txt = msg.replace("create rule","").replace("make rule","").strip()
+                    draft = llm_draft(txt) or draft_rule(txt)
                     return self.send_json(200, {"reply": "Drafted a rule — review, then Save.", "artifact": {"type":"rule","data":draft}})
                 if msg.startswith("{"):
                     try: fact = json.loads(msg)
@@ -518,6 +563,23 @@ class H(BaseHTTPRequestHandler):
                     names = [r["name"] for r in c.execute("SELECT name FROM policies").fetchall()]
                     return self.send_json(200, {"reply": "Policies: " + ", ".join(names)})
                 return self.send_json(200, {"reply": "Try: 'when order.total > 1000 set order.tier to gold', paste a fact JSON to evaluate, or ask 'list rules'."})
+            if self.path == "/api/tests/run":
+                if not self.require(c, "viewer"): return
+                rules = [json.loads(r["body"]) for r in c.execute("SELECT body FROM rules WHERE status='active'").fetchall()]
+                cases = data.get("cases")
+                if cases is None:
+                    row = c.execute("SELECT cases FROM test_suites WHERE name=?", (data.get("suite","default"),)).fetchone()
+                    cases = json.loads(row["cases"]) if row else []
+                return self.send_json(200, run_suite(rules, cases))
+            if self.path == "/api/tests":
+                u = self.require(c, "editor")
+                if not u: return
+                c.execute("INSERT INTO test_suites(name,cases,updated) VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET cases=excluded.cases,updated=excluded.updated"
+                          if not os.environ.get("DATABASE_URL","").startswith("postgres") else
+                          "INSERT INTO test_suites(name,cases,updated) VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET cases=EXCLUDED.cases,updated=EXCLUDED.updated",
+                          (data.get("name","default"), json.dumps(data["cases"]), time.time()))
+                audit(c, u["username"], "test_suite_save", data.get("name","default")); c.commit()
+                return self.send_json(200, {"ok": True})
             if self.path == "/api/api-keys":
                 u = self.require(c, "admin")
                 if not u: return

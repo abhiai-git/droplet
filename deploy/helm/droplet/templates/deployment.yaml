@@ -1,0 +1,25 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: droplet}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector: {matchLabels: {app: droplet}}
+  template:
+    metadata: {labels: {app: droplet}}
+    spec:
+      containers:
+      - name: droplet
+        image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+        ports: [{containerPort: 8080}]
+        env:
+        - {name: DATABASE_URL, value: "{{ .Values.databaseUrl }}"}
+        - {name: DROPLET_ADMIN_PASSWORD, value: "{{ .Values.adminPassword }}"}
+        readinessProbe: {httpGet: {path: /api/health, port: 8080}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: droplet}
+spec:
+  type: {{ .Values.service.type }}
+  selector: {app: droplet}
+  ports: [{port: {{ .Values.service.port }}, targetPort: 8080}]

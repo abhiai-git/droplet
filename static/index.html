@@ -46,6 +46,9 @@ button.ghost{background:#1b2954;color:var(--txt);border:0;border-radius:11px;pad
 #login{position:fixed;inset:0;background:#070d24ee;display:flex;align-items:center;justify-content:center;z-index:9}
 .login-card{width:360px;text-align:center;background:var(--card);border:1px solid var(--line);border-radius:24px;padding:30px}
 .login-card img{width:88px;height:88px;border-radius:24px}
+body.enterprise{--bg:#f4f6fa;--side:#fff;--card:#fff;--line:#d7dee9;--txt:#14213d;--mut:#5b6b82;--acc:#1d4ed8}
+body.enterprise main{background:#f4f6fa}body.enterprise .hello img,body.enterprise .brand img{filter:grayscale(.4)}
+body.enterprise button,body.enterprise .newbtn{background:#1d4ed8;box-shadow:none}
 @media(max-width:1100px){.app{grid-template-columns:230px 1fr}.panel{display:none}}
 @media(max-width:700px){.app{grid-template-columns:1fr}aside{display:none}}
 </style></head><body>
@@ -67,7 +70,7 @@ button.ghost{background:#1b2954;color:var(--txt);border:0;border-radius:11px;pad
 
 <main>
  <div class="top"><select id="mode"><option>Droplet Assistant</option><option>Rule Builder</option><option>Policy</option><option>DMN</option></select>
- <span style="color:var(--mut);font-size:13px">prod · default workspace</span></div>
+ <span><button class="ghost" onclick="document.body.classList.toggle('enterprise')">Enterprise skin</button> <span style="color:var(--mut);font-size:13px">prod</span></span></div>
  <div id="chat"><div class="col" id="col">
   <div class="hello" id="hello"><img src="/logo.webp"><h1>Decisions, flowing.</h1>
   <p>Describe a rule, paste a fact, or ask about your policies.</p>
@@ -97,7 +100,12 @@ button.ghost{background:#1b2954;color:var(--txt);border:0;border-radius:11px;pad
  <div id="tab-test" class="card" style="display:none"><h3>Fact</h3>
   <textarea class="ta" id="fact">{"order":{"total":6000},"customer":{"age_days":5}}</textarea>
   <button class="act" onclick="run()">▶ Evaluate</button> <button class="ghost" onclick="explain()">Explain</button>
-  <pre id="out"></pre><h3>Metrics</h3><button class="ghost" onclick="metrics()">Refresh</button><pre id="met"></pre></div>
+  <pre id="out"></pre><h3>DMN table (grid)</h3><div id="dmnGrid"></div>
+  <button class="ghost" onclick="addDmnRow()">+ row</button> <button class="act" onclick="runDmn()">Evaluate table</button>
+  <pre id="dmnOut"></pre><h3>Rule tests</h3>
+  <textarea class="ta" id="testCases">[{"name":"big order","fact":{"order":{"total":6000},"customer":{"age_days":5}},"expect_fired":["fraud-watch","high-value-order","gold-free-shipping"],"expect":{"order.tier":"gold"}}]</textarea>
+  <button class="act" onclick="runTests()">▶ Run tests</button><pre id="testOut"></pre>
+  <h3>Metrics</h3><button class="ghost" onclick="metrics()">Refresh</button><pre id="met"></pre></div>
  <div id="tab-approvals" class="card" style="display:none"><h3>Approval queue</h3>
   <p style="color:var(--mut);font-size:13px">Maker-checker: you cannot approve your own change.</p>
   <button class="ghost" onclick="approvals()">Refresh queue</button><div id="queue"></div></div>
@@ -146,6 +154,13 @@ async function savePolicy(){await api("/api/policies",{method:"POST",body:JSON.s
 async function runPolicy(){$("polOut").textContent=JSON.stringify(await api("/api/policies/evaluate",{method:"POST",body:JSON.stringify({policy:JSON.parse($("policy").value),fact:JSON.parse($("fact").value)})}),null,2)}
 async function run(){$("out").textContent=JSON.stringify(await api("/api/evaluate",{method:"POST",body:JSON.stringify({fact:JSON.parse($("fact").value)})}),null,2)}
 async function explain(){$("out").textContent=JSON.stringify(await api("/api/explain",{method:"POST",body:JSON.stringify({fact:JSON.parse($("fact").value)})}),null,2)}
+let dmnRows=[["order.total",">1000","gold"],["order.total",">5000","platinum"]];
+function drawDmn(){$("dmnGrid").innerHTML=dmnRows.map((r,i)=>`<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px">${r.map((c,j)=>`<input value="${c}" onchange="dmnRows[${i}][${j}]=this.value">`).join("")}</div>`).join("")}
+function addDmnRow(){dmnRows.push(["order.total",">0",""]);drawDmn()}
+async function runDmn(){const table={name:"tier",hit_policy:"FIRST",inputs:[dmnRows[0][0]],outputs:["order.tier"],rows:dmnRows.map(r=>({when:[r[1]],then:{"order.tier":r[2]}}))};
+ $("dmnOut").textContent=JSON.stringify(await api("/api/dmn/evaluate",{method:"POST",body:JSON.stringify({table,fact:JSON.parse($("fact").value)})}),null,2)}
+async function runTests(){$("testOut").textContent=JSON.stringify(await api("/api/tests/run",{method:"POST",body:JSON.stringify({cases:JSON.parse($("testCases").value)})}),null,2)}
+drawDmn();
 async function metrics(){$("met").textContent=JSON.stringify(await api("/api/metrics"),null,2)}
 async function roles(){$("rbac").textContent=JSON.stringify(await api("/api/roles"),null,2)}
 async function saveRole(){$("rbac").textContent=JSON.stringify(await api("/api/roles",{method:"POST",body:JSON.stringify({name:$("roleName").value,permissions:$("rolePerms").value.split(",").map(x=>x.trim())})}),null,2)}

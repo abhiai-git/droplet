@@ -7,3 +7,6 @@ services:
     volumes: ["droplet-data:/data"]
     restart: unless-stopped
 volumes: {droplet-data: {}}
+
+# HA profile: docker compose --profile ha up  (Postgres + 2 replicas behind your LB)
+# services defined in README; set DATABASE_URL=postgres://droplet:secret@db:5432/droplet

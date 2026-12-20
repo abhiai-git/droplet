@@ -70,3 +70,12 @@ Stored versioned in DB: `POST /api/policies`, `GET /api/policies`, `POST /api/po
 16 resource:action permissions, builtin viewer/editor/admin, custom roles
 (`GET/POST /api/roles`), maker-checker approval workflow (`/api/approvals`,
 self-approval blocked), OpenAPI at `/api/openapi.json`, SDKs in `sdk/` (Python + JS).
+
+## Production / HA
+- **Postgres:** `DATABASE_URL=postgres://user:pass@host:5432/droplet` + `pip install -r requirements-postgres.txt`. Enables multiple replicas. SQLite remains zero-config default.
+- **LLM drafting:** `DROPLET_LLM_API_KEY=...` (any OpenAI-compatible endpoint; `DROPLET_LLM_BASE_URL`, `DROPLET_LLM_MODEL`). Falls back to pattern drafting.
+- **Rule tests:** `POST /api/tests` save suite, `POST /api/tests/run` regression-run before approval.
+- **Audit:** hash-chained (tamper-evident) entries.
+- **Deploy:** Helm chart `deploy/helm/droplet`, Terraform notes `deploy/terraform`, VS Code extension stub `editors/vscode`.
+- **Enterprise skin:** toggle in UI header (light, muted mascot).
+- **Engine:** compiled incremental agenda, ~1,700 evals/s @100 rules (benchmark.py).

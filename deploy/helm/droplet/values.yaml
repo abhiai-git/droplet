@@ -1,0 +1,5 @@
+replicaCount: 2
+image: {repository: ghcr.io/abhiai-git/droplet, tag: latest}
+databaseUrl: ""  # postgres://... required for replicas > 1
+adminPassword: ""
+service: {type: ClusterIP, port: 8080}
