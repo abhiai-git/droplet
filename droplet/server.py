@@ -5,6 +5,9 @@ import hashlib, hmac, json, os, secrets, sqlite3, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from .engine import evaluate
+from .dmn import evaluate_table
+from .drl import parse_drl
+from . import sso
 
 DB = os.environ.get("DROPLET_DB", "droplet.db")
 STATIC = Path(__file__).parent.parent / "static"
@@ -141,6 +144,37 @@ class H(BaseHTTPRequestHandler):
                 if not self.require(c, "admin"): return
                 rows = c.execute("SELECT id,username,role,created FROM users").fetchall()
                 return self.send_json(200, [dict(r) for r in rows])
+            if self.path == "/api/sso/login":
+                cfg = sso.config()
+                if not cfg: return self.send_json(501, {"error": "SSO not configured"})
+                url, state = sso.login_url(cfg)
+                self.send_response(302); self.send_header("Location", url)
+                self.send_header("Set-Cookie", f"droplet_sso_state={state}; HttpOnly; SameSite=Lax; Path=/; Max-Age=600")
+                self.end_headers(); return
+            if self.path.startswith("/api/sso/callback"):
+                cfg = sso.config()
+                if not cfg: return self.send_json(501, {"error": "SSO not configured"})
+                from urllib.parse import urlparse, parse_qs
+                q = parse_qs(urlparse(self.path).query)
+                cookie = dict(x.strip().split("=",1) for x in (self.headers.get("Cookie") or "").split(";") if "=" in x)
+                if not q.get("state") or q["state"][0] != cookie.get("droplet_sso_state"):
+                    return self.send_json(400, {"error": "bad state"})
+                claims = sso.exchange(cfg, q["code"][0])
+                username = claims.get("email") or claims.get("sub")
+                role = sso.role_for(cfg, claims)
+                row = c.execute("SELECT id FROM users WHERE username=?", (username,)).fetchone()
+                if not row:
+                    c.execute("INSERT INTO users(username,pw,role,created) VALUES(?,?,?,?)",
+                              (username, hash_pw(secrets.token_urlsafe(32)), role, time.time()))
+                    uid = c.execute("SELECT id FROM users WHERE username=?", (username,)).fetchone()["id"]
+                else: uid = row["id"]
+                tok, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(24)
+                c.execute("INSERT INTO sessions VALUES(?,?,?,?)",
+                          (hashlib.sha256(tok.encode()).hexdigest(), uid, csrf, time.time()+8*3600))
+                audit(c, username, "sso_login", role); c.commit()
+                self.send_response(302); self.send_header("Location", "/")
+                self.send_header("Set-Cookie", f"droplet_session={tok}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800")
+                self.end_headers(); return
             self.send_json(404, {"error": "not found"})
         finally: c.close()
 
@@ -201,6 +235,26 @@ class H(BaseHTTPRequestHandler):
                           (data["username"], hash_pw(data["password"]), data["role"], time.time()))
                 audit(c, u["username"], "user_create", data["username"]); c.commit()
                 return self.send_json(201, {"ok": True})
+            if self.path == "/api/dmn/evaluate":
+                u = self.require(c, "viewer")
+                if not u: return
+                out = evaluate_table(data["table"], data.get("fact", {}))
+                audit(c, u["username"], "dmn_evaluate", data["table"].get("name","")); c.commit()
+                return self.send_json(200, out)
+            if self.path == "/api/import/drl":
+                u = self.require(c, "editor")
+                if not u: return
+                imported = parse_drl(data.get("drl", ""))
+                for rule in imported:
+                    old = c.execute("SELECT id FROM rules WHERE name=?", (rule["name"],)).fetchone()
+                    if old:
+                        c.execute("UPDATE rules SET body=?,version=version+1,updated_by=?,updated=? WHERE name=?",
+                                  (json.dumps(rule), u["username"], time.time(), rule["name"]))
+                    else:
+                        c.execute("INSERT INTO rules(name,body,version,updated_by,updated) VALUES(?,?,1,?,?)",
+                                  (rule["name"], json.dumps(rule), u["username"], time.time()))
+                audit(c, u["username"], "drl_import", str(len(imported))); c.commit()
+                return self.send_json(200, {"imported": [r["name"] for r in imported]})
             if self.path == "/api/api-keys":
                 u = self.require(c, "admin")
                 if not u: return

@@ -19,12 +19,25 @@ pre{background:#0b1020;padding:12px;border-radius:10px;overflow:auto;white-space
 <section class="card" id="loginCard"><h3>Sign in</h3>
 <input id="u" placeholder="username" autocomplete="username">
 <input id="p" type="password" placeholder="password" autocomplete="current-password">
-<button onclick="login()">Sign in</button><p id="loginMsg"></p></section>
+<button onclick="login()">Sign in</button> <a href="/api/sso/login"><button class="ghost" type="button">SSO login</button></a><p id="loginMsg"></p></section>
 <section class="card"><h3>Rules</h3><div id="rules">Sign in to load.</div></section>
 <section class="card"><h3>Rule editor (JSON)</h3><textarea id="ruleJson"></textarea>
 <button onclick="saveRule()">Save rule</button> <button class="ghost" onclick="newRule()">New</button></section>
 <section class="card"><h3>Test a fact</h3><textarea id="fact">{"order":{"total":6000},"customer":{"age_days":5}}</textarea>
 <button onclick="run()">▶ Evaluate</button><pre id="out"></pre></section>
+<section class="card"><h3>Visual rule builder</h3>
+<input id="bName" placeholder="rule name" value="my-rule">
+<input id="bSal" type="number" placeholder="salience" value="0">
+<div id="conds"></div><button class="ghost" onclick="addCond()">+ condition</button>
+<input id="bActField" placeholder="action field e.g. order.tier">
+<input id="bActVal" placeholder="action value e.g. gold">
+<button onclick="buildRule()">Build → editor</button></section>
+<section class="card"><h3>DMN decision table</h3><textarea id="dmn">{"name":"discount","hit_policy":"FIRST","inputs":["order.total","customer.tier"],"outputs":["discount"],"rows":[{"when":[">1000","gold"],"then":{"discount":15}},{"when":[">1000","-"],"then":{"discount":10}},{"when":["-","-"],"then":{"discount":0}}]}</textarea>
+<button onclick="runDmn()">▶ Evaluate table</button><pre id="dmnOut"></pre></section>
+<section class="card"><h3>Import Drools DRL</h3><textarea id="drl">rule "big-order" salience 10
+when $o: Order(total > 1000)
+then $o.setTier("gold"); end</textarea>
+<button onclick="importDrl()">Import DRL</button><pre id="drlOut"></pre></section>
 </main><script>
 let csrf="";
 async function api(path,opts={}){opts.headers={"Content-Type":"application/json","X-CSRF":csrf,...(opts.headers||{})};
@@ -37,4 +50,12 @@ function edit(s){ruleJson.value=JSON.stringify(JSON.parse(s),null,2)}
 function newRule(){ruleJson.value=JSON.stringify({name:"my-rule",salience:0,enabled:true,when:{field:"order.total",op:">",value:100},then:[{flag:"order.big"}]},null,2)}
 async function saveRule(){await api("/api/rules",{method:"POST",body:JSON.stringify({rule:JSON.parse(ruleJson.value)})});load()}
 async function run(){try{out.textContent=JSON.stringify(await api("/api/evaluate",{method:"POST",body:JSON.stringify({fact:JSON.parse(fact.value)})}),null,2)}catch(e){out.textContent=e.message}}
-newRule()</script></body></html>
+function addCond(){const d=document.createElement("div");d.className="cond";
+ d.innerHTML='<input placeholder="field e.g. order.total" class="cf"><select class="co"><option>></option><option>>=</option><option><</option><option><=</option><option>==</option><option>!=</option></select><input placeholder="value" class="cv">';
+ conds.appendChild(d)}
+function coerce(v){return isNaN(v)||v===""?v:Number(v)}
+function buildRule(){const cs=[...document.querySelectorAll(".cond")].map(d=>({field:d.querySelector(".cf").value,op:d.querySelector(".co").value,value:coerce(d.querySelector(".cv").value)}));
+ ruleJson.value=JSON.stringify({name:bName.value,salience:Number(bSal.value),enabled:true,when:cs.length==1?cs[0]:{all:cs},then:[{set:bActField.value,value:coerce(bActVal.value)}]},null,2)}
+async function runDmn(){try{dmnOut.textContent=JSON.stringify(await api("/api/dmn/evaluate",{method:"POST",body:JSON.stringify({table:JSON.parse(dmn.value),fact:JSON.parse(fact.value)})}),null,2)}catch(e){dmnOut.textContent=e.message}}
+async function importDrl(){try{drlOut.textContent=JSON.stringify(await api("/api/import/drl",{method:"POST",body:JSON.stringify({drl:drl.value})}),null,2);load()}catch(e){drlOut.textContent=e.message}}
+addCond();newRule()</script></body></html>

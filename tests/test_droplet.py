@@ -32,3 +32,29 @@ class T(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+from droplet.dmn import evaluate_table
+from droplet.drl import parse_drl
+from droplet import sso
+import os
+
+class T2(unittest.TestCase):
+    def test_dmn_first_and_unique(self):
+        t = {"name":"d","hit_policy":"FIRST","inputs":["order.total","customer.tier"],
+             "rows":[{"when":[">1000","gold"],"then":{"discount":15}},
+                     {"when":["-","-"],"then":{"discount":0}}]}
+        self.assertEqual(evaluate_table(t,{"order":{"total":2000},"customer":{"tier":"gold"}})["outputs"]["discount"],15)
+        t["hit_policy"]="UNIQUE"
+        self.assertIn("error", evaluate_table(t,{"order":{"total":2000},"customer":{"tier":"gold"}}))
+    def test_drl_import(self):
+        rules = parse_drl('rule "big" salience 10 when $o: Order(total > 1000, status == "new") then $o.setTier("gold"); $o.setReview(true); end')
+        self.assertEqual(rules[0]["name"],"big"); self.assertEqual(rules[0]["salience"],10)
+        out = evaluate(rules, {"order":{"total":2000,"status":"new"}})
+        self.assertEqual(out["result"]["order"]["tier"],"gold")
+        self.assertTrue(out["result"]["order"]["review"])
+    def test_sso_role_mapping(self):
+        cfg = {"role":"viewer","admin_group":"droplet-admins"}
+        self.assertEqual(sso.role_for(cfg,{"groups":["droplet-admins"]}),"admin")
+        self.assertEqual(sso.role_for(cfg,{"groups":[]}),"viewer")
+        os.environ.pop("DROPLET_OIDC_ISSUER",None)
+        self.assertIsNone(sso.config())
