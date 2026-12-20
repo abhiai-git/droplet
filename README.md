@@ -13,7 +13,13 @@
 ![Dependencies](https://img.shields.io/badge/core%20deps-zero-brightgreen)
 ![Tests](https://img.shields.io/badge/tests-13%20passing-brightgreen)
 
-<img src="docs/screenshot.png" width="880" alt="Droplet chat-first UI">
+<img src="docs/chat.png" width="880" alt="Droplet chat assistant">
+
+**Dashboard** · **Admin settings (SSO, users, groups, integrations)**
+
+<img src="docs/dashboard.png" width="880" alt="Droplet dashboard">
+
+<img src="docs/settings.png" width="880" alt="Droplet admin settings">
 
 </div>
 
