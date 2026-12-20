@@ -80,3 +80,14 @@ class T3(unittest.TestCase):
         secret = totp_mod.new_secret()
         self.assertTrue(totp_mod.verify(secret, totp_mod.code(secret)))
         self.assertFalse(totp_mod.verify(secret, "000000") and totp_mod.code(secret) != "000000")
+
+from droplet.policy import evaluate_policy
+class T4(unittest.TestCase):
+    def test_if_elif_else(self):
+        pol={"name":"order-approval","branches":[
+          {"when":{"field":"order.total","op":">","value":5000},"then":[{"set":"order.status","value":"manual-review"}]},
+          {"when":{"field":"order.total","op":">","value":1000},"then":[{"set":"order.status","value":"manager-approve"}]}],
+          "else":[{"set":"order.status","value":"auto-approve"}]}
+        self.assertEqual(evaluate_policy(pol,{"order":{"total":6000}})["branch"],"if")
+        self.assertEqual(evaluate_policy(pol,{"order":{"total":2000}})["result"]["order"]["status"],"manager-approve")
+        self.assertEqual(evaluate_policy(pol,{"order":{"total":50}})["branch"],"else")

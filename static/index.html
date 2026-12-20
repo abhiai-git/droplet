@@ -45,6 +45,8 @@ then $o.setTier("gold"); end</textarea>
 <button onclick="draft()">Draft rule</button></section>
 <section class="card"><h3>Security</h3><button onclick="setup2fa()">Set up 2FA (TOTP)</button><pre id="twofa"></pre>
 <input id="totpCode" placeholder="6-digit code"><button class="ghost" onclick="verify2fa()">Enable 2FA</button></section>
+<section class="card"><h3>Policy (if / elif / else)</h3><textarea id="policy">{"name":"order-approval","branches":[{"when":{"field":"order.total","op":">","value":5000},"then":[{"set":"order.status","value":"manual-review"}]},{"when":{"field":"order.total","op":">","value":1000},"then":[{"set":"order.status","value":"manager-approve"}]}],"else":[{"set":"order.status","value":"auto-approve"}]}</textarea>
+<button onclick="savePolicy()">Save policy</button> <button class="ghost" onclick="runPolicy()">▶ Evaluate policy</button><pre id="polOut"></pre></section>
 </main><script>
 let csrf="";
 async function api(path,opts={}){opts.headers={"Content-Type":"application/json","X-CSRF":csrf,...(opts.headers||{})};
@@ -71,4 +73,6 @@ async function simulate(){const f=JSON.parse(fact.value);simOut.textContent=JSON
 async function draft(){ruleJson.value=JSON.stringify(await api("/api/assistant/draft",{method:"POST",body:JSON.stringify({text:nl.value})}),null,2)}
 async function setup2fa(){twofa.textContent=JSON.stringify(await api("/api/2fa/setup",{method:"POST",body:"{}"}),null,2)}
 async function verify2fa(){twofa.textContent=JSON.stringify(await api("/api/2fa/verify",{method:"POST",body:JSON.stringify({code:totpCode.value})}),null,2)}
+async function savePolicy(){polOut.textContent=JSON.stringify(await api("/api/policies",{method:"POST",body:JSON.stringify({policy:JSON.parse(policy.value)})}))}
+async function runPolicy(){polOut.textContent=JSON.stringify(await api("/api/policies/evaluate",{method:"POST",body:JSON.stringify({policy:JSON.parse(policy.value),fact:JSON.parse(fact.value)})}),null,2)}
 addCond();newRule()</script></body></html>

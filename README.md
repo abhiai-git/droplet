@@ -58,3 +58,8 @@ workspaces, webhooks, NL assistant, benchmark, TOTP 2FA + CI. See ITERATIONS.md.
 - Any VM/VPS: `docker compose up -d`
 - AWS/GCP/Azure: push image to ECR/Artifact Registry/ACR, run on ECS/Cloud Run/Container Apps with a persistent volume for /data
 Note: SQLite = single instance. For multi-instance HA, move storage to Postgres (roadmap).
+
+![Droplet](docs/screenshot.png)
+
+## Policies (if/elif/else)
+Stored versioned in DB: `POST /api/policies`, `GET /api/policies`, `POST /api/policies/evaluate` {name, fact}. Example order-approval seeded.

@@ -9,6 +9,7 @@ from .dmn import evaluate_table
 from .drl import parse_drl
 from . import sso, cep, totp
 from .insights import explain, simulate, draft_rule
+from .policy import evaluate_policy
 import urllib.request, ipaddress, socket
 from urllib.parse import urlparse, parse_qs
 
@@ -35,6 +36,7 @@ def db():
     CREATE TABLE IF NOT EXISTS dmn_tables(id INTEGER PRIMARY KEY, name TEXT UNIQUE, body TEXT, updated REAL);
     CREATE TABLE IF NOT EXISTS eval_history(id INTEGER PRIMARY KEY, ts REAL, actor TEXT, fired TEXT, ms REAL);
     CREATE TABLE IF NOT EXISTS workspaces(id INTEGER PRIMARY KEY, name TEXT UNIQUE, created REAL);
+    CREATE TABLE IF NOT EXISTS policies(id INTEGER PRIMARY KEY, name TEXT UNIQUE, body TEXT, version INT, updated REAL);
     CREATE TABLE IF NOT EXISTS webhooks(id INTEGER PRIMARY KEY, url TEXT, rule TEXT, created REAL);""")
     for col, ddl in [("env","ALTER TABLE rules ADD COLUMN env TEXT DEFAULT 'prod'"),
                      ("workspace","ALTER TABLE rules ADD COLUMN workspace TEXT DEFAULT 'default'"),
@@ -80,6 +82,13 @@ def seed():
         for r in demo:
             c.execute("INSERT INTO rules(name,body,version,updated_by,updated) VALUES(?,?,1,'seed',?)",
                       (r["name"], json.dumps(r), time.time()))
+    if not c.execute("SELECT 1 FROM policies").fetchone():
+        pol = {"name":"order-approval","branches":[
+          {"when":{"field":"order.total","op":">","value":5000},"then":[{"set":"order.status","value":"manual-review"}]},
+          {"when":{"field":"order.total","op":">","value":1000},"then":[{"set":"order.status","value":"manager-approve"}]}],
+          "else":[{"set":"order.status","value":"auto-approve"}]}
+        c.execute("INSERT INTO policies(name,body,version,updated) VALUES(?,?,1,?)",
+                  (pol["name"], json.dumps(pol), time.time()))
     c.commit(); c.close()
 
 def _fire_webhook(url, payload):
@@ -192,6 +201,10 @@ class H(BaseHTTPRequestHandler):
                 if not self.require(c, "viewer"): return
                 return self.send_json(200, [dict(r, body=json.loads(r["body"])) for r in
                     c.execute("SELECT name,body,updated FROM dmn_tables").fetchall()])
+            if self.path == "/api/policies":
+                if not self.require(c, "viewer"): return
+                return self.send_json(200, [dict(r, body=json.loads(r["body"])) for r in
+                    c.execute("SELECT name,body,version,updated FROM policies").fetchall()])
             if self.path == "/api/sso/login":
                 cfg = sso.config()
                 if not cfg: return self.send_json(501, {"error": "SSO not configured"})
@@ -378,6 +391,23 @@ class H(BaseHTTPRequestHandler):
                     return self.send_json(400, {"error": "invalid code"})
                 c.execute("UPDATE users SET totp_on=1 WHERE username=?", (u["username"],)); c.commit()
                 return self.send_json(200, {"2fa": "enabled"})
+            if self.path == "/api/policies":
+                u = self.require(c, "editor")
+                if not u: return
+                pol = data["policy"]
+                c.execute("INSERT INTO policies(name,body,version,updated) VALUES(?,?,1,?) ON CONFLICT(name) DO UPDATE SET body=excluded.body,version=policies.version+1,updated=excluded.updated",
+                          (pol["name"], json.dumps(pol), time.time()))
+                audit(c, u["username"], "policy_save", pol["name"]); c.commit()
+                return self.send_json(200, {"saved": pol["name"]})
+            if self.path == "/api/policies/evaluate":
+                u = self.require(c, "viewer")
+                if not u: return
+                pol = data.get("policy")
+                if pol is None:
+                    row = c.execute("SELECT body FROM policies WHERE name=?", (data.get("name",""),)).fetchone()
+                    if not row: return self.send_json(404, {"error": "policy not found"})
+                    pol = json.loads(row["body"])
+                return self.send_json(200, evaluate_policy(pol, data.get("fact", {})))
             if self.path == "/api/api-keys":
                 u = self.require(c, "admin")
                 if not u: return
