@@ -6,10 +6,10 @@ enterprise security built in. Zero dependencies (Python 3.10+ stdlib).
 
 ## Quick start
 ```bash
-DROPLET_ADMIN_PASSWORD='choose-a-strong-one' python3 -m droplet.server
+DROPLET_ADMIN_PASSWORD="$DROPLET_ADMIN_PASSWORD" python3 -m droplet.server
 # open http://localhost:8080  (admin / your password)
 ```
-Docker: `docker build -t droplet . && docker run -p 8080:8080 -e DROPLET_ADMIN_PASSWORD=... droplet`
+Docker: `docker build -t droplet . && docker run -p 8080:8080 -e DROPLET_ADMIN_PASSWORD="$DROPLET_ADMIN_PASSWORD" droplet`
 
 ## Rules (JSON)
 ```json
@@ -53,7 +53,7 @@ workspaces, webhooks, NL assistant, benchmark, TOTP 2FA + CI. See ITERATIONS.md.
 
 ## Deploy in minutes
 - Render: connect repo, Blueprint uses render.yaml (persistent disk + generated admin password)
-- Fly.io: `fly launch --copy-config && fly volumes create data --size 1 && fly secrets set DROPLET_ADMIN_PASSWORD=... && fly deploy`
+- Fly.io: `fly launch --copy-config && fly volumes create data --size 1 && fly secrets set DROPLET_ADMIN_PASSWORD="$DROPLET_ADMIN_PASSWORD" && fly deploy`
 - Railway/Heroku-style: Procfile included, set DROPLET_ADMIN_PASSWORD
 - Any VM/VPS: `docker compose up -d`
 - AWS/GCP/Azure: push image to ECR/Artifact Registry/ACR, run on ECS/Cloud Run/Container Apps with a persistent volume for /data
