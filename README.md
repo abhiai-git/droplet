@@ -1,88 +1,220 @@
-# Droplet — rules that flow
+<div align="center">
 
-<img src="docs/logo.webp" width="140" alt="Droplet mascot">
+<img src="docs/logo.webp" width="160" alt="Droplet mascot">
 
-Open-source, modern rule engine in the spirit of Drools: facts in, rules fire
-(forward-chaining, salience-ordered), decisions out — with a clean web UI and
-enterprise security built in. Zero dependencies (Python 3.10+ stdlib).
+# Droplet
+
+### Rules that flow.
+
+**Open-source rule engine with a chat-first UI, enterprise RBAC, maker-checker approvals, DMN tables, CEP windows, and LLM-assisted rule drafting — deployable anywhere in minutes.**
+
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+![Python](https://img.shields.io/badge/python-3.11%2B-blue)
+![Dependencies](https://img.shields.io/badge/core%20deps-zero-brightgreen)
+![Tests](https://img.shields.io/badge/tests-13%20passing-brightgreen)
+
+<img src="docs/screenshot.png" width="880" alt="Droplet chat-first UI">
+
+</div>
+
+---
+
+## Why Droplet?
+
+Drools is powerful — and painful. XML, Java ceremony, no modern UI, Business Central gone in Drools 10.
+Droplet keeps the ideas that matter (forward chaining, salience, DMN, DRL, CEP) and rebuilds the experience:
+
+- **Chat-first, OpenWebUI-style UI** — describe a rule in plain English, review the draft, approve, ship
+- **Governance built in** — granular RBAC, custom roles, groups, maker-checker approvals with quorum, versioning + rollback, hash-chained audit
+- **Zero-dependency core** — Python standard library + SQLite; Postgres when you need HA
+- **LLM drafting your way** — OpenAI, Anthropic Claude, or AWS Bedrock (keep data in your account), pattern fallback with no key
+
+## Features
+
+| Area | What you get |
+|---|---|
+| **Engine** | Forward chaining, salience agenda, compiled incremental matching (~1,700 evals/s @ 100 rules), `all/any/not`, operators `== != > >= < <= in not_in contains between exists`, actions `set/flag/add`, nested fields |
+| **Policies** | Stored, versioned **if / elif / else** policies |
+| **DMN** | Decision tables, FIRST/UNIQUE/COLLECT hit policies, grid editor in UI, persisted tables |
+| **DRL import** | Migrate Drools `.drl` rules (subset parser) |
+| **CEP** | Sliding-window event streams, ingest + stats |
+| **Assistant** | Chat UI: draft rules, evaluate facts, list rules/policies; LLM providers OpenAI / Claude / Bedrock |
+| **Explain & simulate** | Per-rule traces, backtesting, never-fired detection, batch evaluation |
+| **Rule lifecycle** | Status 🟢 active / ⚪ inactive / 🟡 draft / archived, full version history, one-click rollback |
+| **Approvals** | Maker-checker queue, self-approval blocked, multi-approver quorum, proposed-vs-current diff |
+| **RBAC** | 16 granular permissions, viewer/editor/admin, custom roles (e.g. auditor), user groups |
+| **Admin settings** | OpenWebUI-style panel: General, Users, Groups, Access, SSO, Integrations, Approvals |
+| **Dashboard** | KPI cards, top-fired chart, recent evaluations |
+| **Security** | PBKDF2-HMAC-SHA256 (600k), hashed sessions, CSRF, rate limiting, security headers, TOTP 2FA, OIDC SSO, SCIM provisioning, hashed API keys |
+| **Audit** | Hash-chained (tamper-evident), SIEM export endpoint |
+| **Analysis** | Static conflict detection: write conflicts, identical conditions, duplicates |
+| **Tests** | Stored rule regression suites, run before approval |
+| **Ops** | Prometheus `/metrics`, health endpoint, webhooks (SSRF-guarded), workspaces/multi-tenancy, rule packs export/import, dev→prod promotion, OpenAPI, Python + JS SDKs |
 
 ## Quick start
-```bash
-DROPLET_ADMIN_PASSWORD="$DROPLET_ADMIN_PASSWORD" python3 -m droplet.server
-# open http://localhost:8080  (admin / your password)
-```
-Docker: `docker build -t droplet . && docker run -p 8080:8080 -e DROPLET_ADMIN_PASSWORD="$DROPLET_ADMIN_PASSWORD" droplet`
 
-## Rules (JSON)
-```json
-{"name":"high-value-order","salience":10,"enabled":true,
- "when":{"all":[{"field":"order.total","op":">","value":1000},
-                {"field":"customer.age_days","op":"<","value":30}]},
- "then":[{"set":"order.tier","value":"gold"},{"flag":"order.review"}]}
+```bash
+git clone https://github.com/abhiai-git/droplet.git
+cd droplet
+DROPLET_ADMIN_PASSWORD='choose-a-strong-password' python3 -m droplet.server
+# open http://localhost:8080  (user: admin)
 ```
-Operators: `== != > >= < <= in not_in contains between exists`, logic `all/any/not`.
-Actions: `set`, `flag`, `add`. Rules re-evaluate until none match (forward chaining).
+
+No install step. Python 3.11+ standard library only.
+
+### Docker
+
+```bash
+docker build -t droplet .
+docker run -p 8080:8080 -e DROPLET_ADMIN_PASSWORD='choose-a-strong-password' droplet
+# or: docker compose up
+```
+
+### Cloud
+
+One-click configs included: **Render** (`render.yaml`, persistent disk), **Fly.io** (`fly.toml`), **Heroku-style** (`Procfile`), **Kubernetes/Helm** (`deploy/helm/droplet`), Terraform notes (`deploy/terraform`).
+
+> **HA note:** SQLite is single-instance. For multiple replicas set Postgres (below).
+
+## Configuration
+
+| Env var | Purpose |
+|---|---|
+| `PORT` | Listen port (default 8080) |
+| `DROPLET_DB` | SQLite path (default `droplet.db`) |
+| `DATABASE_URL` | `postgres://…` for HA/multi-replica (`pip install -r requirements-postgres.txt`) |
+| `DROPLET_ADMIN_USER` / `DROPLET_ADMIN_PASSWORD` | First admin (random password printed if unset) |
+| `DROPLET_APPROVAL_QUORUM` | Distinct approvers required (default 1) |
+| `DROPLET_ALLOW_SELF_APPROVE` | `1` disables maker-checker (dev only) |
+| `DROPLET_OIDC_ISSUER/_CLIENT_ID/_CLIENT_SECRET/_REDIRECT/_ROLE/_ADMIN_GROUP` | OIDC SSO |
+| `DROPLET_LLM_PROVIDER` | `openai` \| `anthropic` \| `bedrock` (auto-detected from keys) |
+| `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | LLM keys; `DROPLET_LLM_MODEL`, `DROPLET_LLM_BASE_URL` optional |
+| `AWS_REGION` + AWS credentials | Bedrock provider (`pip install boto3`) |
+| `DROPLET_ALLOW_PRIVATE_WEBHOOKS` | `1` allows webhooks to private IPs (dev only) |
+
+Most settings are also editable in the **⚙️ Settings** admin panel. Secrets are masked on read.
+
+## Concepts
+
+### Rules
+
+```json
+{
+  "name": "high-value-order",
+  "salience": 10,
+  "enabled": true,
+  "when": {"field": "order.total", "op": ">", "value": 1000},
+  "then": [{"set": "order.tier", "value": "gold"}, {"flag": "order.review"}]
+}
+```
+
+Conditions compose with `all`, `any`, `not`. Rules fire in salience order, each once, until none match — actions can trigger later rules (forward chaining).
+
+### Policies (if / elif / else)
+
+```json
+{
+  "name": "order-approval",
+  "branches": [
+    {"when": {"field": "order.total", "op": ">", "value": 5000},
+     "then": [{"set": "order.status", "value": "manual-review"}]},
+    {"when": {"field": "order.total", "op": ">", "value": 1000},
+     "then": [{"set": "order.status", "value": "manager-approve"}]}
+  ],
+  "else": [{"set": "order.status", "value": "auto-approve"}]
+}
+```
+
+### DMN tables
+
+Inputs, rows of cells (`-`, `>100`, `1..10`, `in:a,b`, literal), outputs, hit policy FIRST/UNIQUE/COLLECT. Edit in the UI grid or via API.
+
+### Approvals & RBAC
+
+Editors submit changes → pending queue → approvers (never the author) approve/reject → rule goes live with a new version. Set `DROPLET_APPROVAL_QUORUM=2` for two-person rule. Custom roles combine any of the 16 permissions; groups map teams to roles.
 
 ## API
-- `POST /api/login` · `GET /api/rules` · `POST /api/rules` (editor+) · `DELETE /api/rules/:name`
-- `POST /api/evaluate` `{"fact": {...}}` → `{"result": {...}, "fired": [...]}`
-- `POST /api/users`, `GET /api/audit`, `POST /api/api-keys` (admin)
-- API keys: send `X-API-Key: drop_...` (shown once, stored SHA-256 hashed)
 
-## Enterprise security
-PBKDF2-HMAC-SHA256 (600k iters) passwords · HttpOnly SameSite=Strict sessions
-(hashed at rest, 8h expiry) · CSRF tokens · RBAC (viewer/editor/admin) ·
-full audit log · rule version history · API keys with roles · rate limiting ·
-security headers (CSP, frame-deny, nosniff) · 1MB body cap.
+Auth: session cookie + `X-CSRF` header, or `X-API-Key: drop_…`. OpenAPI at `/api/openapi.json`.
 
-## Tests
-`python3 -m unittest discover tests`
+```bash
+# evaluate
+curl -X POST localhost:8080/api/evaluate -H 'X-API-Key: drop_…' \
+  -d '{"fact":{"order":{"total":6000},"customer":{"age_days":5}}}'
+# → {"fired":["fraud-watch","high-value-order","gold-free-shipping"], "result":{…}}
+```
+
+| Endpoint | Description |
+|---|---|
+| `POST /api/evaluate` · `/api/evaluate/batch` | Run active rules on a fact / many facts |
+| `POST /api/explain` · `/api/simulate` | Traces; backtest + never-fired detection |
+| `GET/POST /api/rules` | List / save (new version) |
+| `POST /api/rules/{name}/status` | active / inactive / draft / archived |
+| `GET /api/rules/{name}/versions` · `POST …/rollback` | History; roll back |
+| `GET/POST /api/policies` · `POST /api/policies/evaluate` | If/elif/else policies |
+| `POST /api/dmn/evaluate` · `GET/POST /api/dmn/tables` | Decision tables |
+| `POST /api/import/drl` | Import Drools DRL |
+| `POST /api/cep/ingest` · `GET /api/cep/stats` | Event windows |
+| `POST /api/chat` · `/api/assistant/draft` | Chat assistant; NL → rule draft |
+| `GET/POST /api/approvals` · `POST /api/approvals/{id}` | Approval queue; approve/reject |
+| `GET/POST /api/roles` · `/api/groups` · `/api/users` | RBAC admin |
+| `GET/POST /api/settings` | Admin settings (secrets masked) |
+| `POST /scim/v2/Users` | SCIM provisioning |
+| `POST /api/tests` · `/api/tests/run` | Rule regression suites |
+| `GET /api/analyze` | Static conflict analysis |
+| `GET /api/dashboard` · `/api/metrics` · `/metrics` | Dashboard data; Prometheus |
+| `GET /api/audit` · `/api/audit/export` | Audit log; SIEM export |
+| `POST /api/export` · `/api/import/pack` · `/api/promote` | Rule packs; dev→prod |
+| `GET/POST /api/workspaces` · `/api/webhooks` · `/api/api-keys` | Tenancy, webhooks, keys |
+| `GET /api/health` | Health + active LLM provider |
+
+SDKs: `sdk/droplet.py`, `sdk/droplet.js`.
+
+## Architecture
+
+```
+droplet/
+  engine.py    compiled incremental agenda, forward chaining
+  policy.py    if/elif/else policies
+  dmn.py       decision tables        drl.py    Drools DRL import
+  cep.py       sliding windows        insights.py explain/simulate/draft
+  llm.py       OpenAI / Claude / Bedrock drafting
+  rbac.py      permissions & roles    analysis.py conflict detection
+  ruletests.py regression suites      sso.py / totp.py  OIDC / 2FA
+  server.py    HTTP API, auth, audit, approvals, settings
+static/index.html   chat-first UI (sidebar · chat · workspace · dashboard · settings)
+```
+
+SQLite by default; Postgres adapter behind `DATABASE_URL` for HA. Single process, threaded HTTP server.
+
+## Development
+
+```bash
+python3 -m unittest discover tests   # 13 tests
+python3 benchmark.py                 # ~1,700 evals/s @ 100 rules
+python3 loadtest.py http://localhost:8080 drop_… 500
+```
+
+CI template: `docs/ci.yml.example` (move to `.github/workflows/` to enable).
+Iteration log: `ITERATIONS.md`. Security posture: `SECURITY.md`. Lifecycle: `SUPPORT.md`.
+
+## Honest limitations
+
+- Engine is agenda-based, not full RETE; DRL/DMN are practical subsets, not full specs
+- Postgres and LLM providers need your credentials to run live
+- No SOC 2 yet — self-host in your VPC; Bedrock mode keeps LLM drafting in your AWS account
+- Field-level permissions and gRPC/Kafka streaming are on the roadmap
 
 ## Roadmap
-DMN decision tables · DRL import · CEP windows · SSO/OIDC · clustering · rule simulation/backtesting.
 
-Apache-2.0. Not affiliated with Apache KIE/Drools.
+Field-level permissions · gRPC + Kafka streaming · visual rule graph · formal conflict proofs · Terraform provider · community rule packs
 
-## DMN, DRL import, SSO, visual builder
-- DMN: `POST /api/dmn/evaluate` {table, fact}; hit policies FIRST/UNIQUE/COLLECT; cells `-`, `>100`, `1..10`, `in:a,b`.
-- DRL import: `POST /api/import/drl` {"drl": "..."} converts Drools rules to Droplet rules.
-- SSO/OIDC: set DROPLET_OIDC_ISSUER, _CLIENT_ID, _CLIENT_SECRET, _REDIRECT; login at `/api/sso/login`; optional _ROLE and _ADMIN_GROUP.
-- Visual rule builder in UI: conditions + action rows build rule JSON.
+## Contributing
 
-## Iterations 1-10
-CEP windows, explain/simulate, DMN persistence, rule packs + promotion, metrics,
-workspaces, webhooks, NL assistant, benchmark, TOTP 2FA + CI. See ITERATIONS.md.
+Issues and PRs welcome. Keep the core zero-dependency; optional integrations go behind env flags. Run tests + benchmark before submitting.
 
-## Deploy in minutes
-- Render: connect repo, Blueprint uses render.yaml (persistent disk + generated admin password)
-- Fly.io: `fly launch --copy-config && fly volumes create data --size 1 && fly secrets set DROPLET_ADMIN_PASSWORD="$DROPLET_ADMIN_PASSWORD" && fly deploy`
-- Railway/Heroku-style: Procfile included, set DROPLET_ADMIN_PASSWORD
-- Any VM/VPS: `docker compose up -d`
-- AWS/GCP/Azure: push image to ECR/Artifact Registry/ACR, run on ECS/Cloud Run/Container Apps with a persistent volume for /data
-Note: SQLite = single instance. For multi-instance HA, move storage to Postgres (roadmap).
+## License
 
-![Droplet](docs/screenshot.png)
+Apache-2.0 — see [LICENSE](LICENSE).
 
-## Policies (if/elif/else)
-Stored versioned in DB: `POST /api/policies`, `GET /api/policies`, `POST /api/policies/evaluate` {name, fact}. Example order-approval seeded.
-
-## Granular RBAC + approvals + SDKs
-16 resource:action permissions, builtin viewer/editor/admin, custom roles
-(`GET/POST /api/roles`), maker-checker approval workflow (`/api/approvals`,
-self-approval blocked), OpenAPI at `/api/openapi.json`, SDKs in `sdk/` (Python + JS).
-
-## Production / HA
-- **Postgres:** `DATABASE_URL=postgres://user:pass@host:5432/droplet` + `pip install -r requirements-postgres.txt`. Enables multiple replicas. SQLite remains zero-config default.
-- **LLM drafting:** `DROPLET_LLM_API_KEY=...` (any OpenAI-compatible endpoint; `DROPLET_LLM_BASE_URL`, `DROPLET_LLM_MODEL`). Falls back to pattern drafting.
-- **Rule tests:** `POST /api/tests` save suite, `POST /api/tests/run` regression-run before approval.
-- **Audit:** hash-chained (tamper-evident) entries.
-- **Deploy:** Helm chart `deploy/helm/droplet`, Terraform notes `deploy/terraform`, VS Code extension stub `editors/vscode`.
-- **Enterprise skin:** toggle in UI header (light, muted mascot).
-- **Engine:** compiled incremental agenda, ~1,700 evals/s @100 rules (benchmark.py).
-
-### LLM providers
-`DROPLET_LLM_PROVIDER=openai|anthropic|bedrock` (auto-detected from keys).
-- OpenAI: `OPENAI_API_KEY`, model `gpt-4o-mini` default, any OpenAI-compatible base URL.
-- Claude: `ANTHROPIC_API_KEY`, model `claude-sonnet-4-5` default.
-- Bedrock: AWS credentials/IAM role + `AWS_REGION`, model `anthropic.claude-sonnet-4-5-20250929-v1:0` default, `pip install boto3`.
-Check active provider at `GET /api/health`.
+<div align="center"><sub>💧 Droplet — decisions, flowing.</sub></div>
