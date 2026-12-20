@@ -220,6 +220,11 @@ class H(BaseHTTPRequestHandler):
                 self.send_header("Content-Length", str(len(data)))
                 self.send_header("X-Frame-Options", "DENY"); self.end_headers()
                 return self.wfile.write(data)
+            if self.path in ("/docs/FAQ.md", "/docs/API.md"):
+                data = (STATIC.parent / self.path.lstrip("/")).read_bytes()
+                self.send_response(200); self.send_header("Content-Type", "text/markdown")
+                self.send_header("Content-Length", str(len(data))); self.end_headers()
+                return self.wfile.write(data)
             if self.path == "/logo.png":
                 data = (STATIC / "logo.png").read_bytes()
                 self.send_response(200); self.send_header("Content-Type", "image/png")

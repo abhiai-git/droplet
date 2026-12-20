@@ -244,6 +244,8 @@ Iteration log: `ITERATIONS.md`. Security posture: `SECURITY.md`. Lifecycle: `SUP
 
 Field-level permissions · gRPC + Kafka streaming · visual rule graph · formal conflict proofs · Terraform provider · community rule packs
 
+Docs: [FAQ](docs/FAQ.md) · [API reference](docs/API.md) — also in-app under ❓ FAQ & API docs.
+
 ## Contributing
 
 Issues and PRs welcome. Keep the core zero-dependency; optional integrations go behind env flags. Run tests + benchmark before submitting.
