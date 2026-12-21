@@ -213,25 +213,26 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.rate_limited(): return self.send_json(429, {"error": "rate limited"})
         c = db()
+        self.route = urlparse(self.path).path
         try:
-            if self.path in ("/", "/index.html"):
+            if self.route in ("/", "/index.html"):
                 data = (STATIC / "index.html").read_bytes()
                 self.send_response(200); self.send_header("Content-Type", "text/html")
                 self.send_header("Content-Length", str(len(data)))
                 self.send_header("X-Frame-Options", "DENY"); self.end_headers()
                 return self.wfile.write(data)
-            if self.path in ("/docs/FAQ.md", "/docs/API.md"):
-                data = (STATIC.parent / self.path.lstrip("/")).read_bytes()
+            if self.route in ("/docs/FAQ.md", "/docs/API.md"):
+                data = (STATIC.parent / self.route.lstrip("/")).read_bytes()
                 self.send_response(200); self.send_header("Content-Type", "text/markdown")
                 self.send_header("Content-Length", str(len(data))); self.end_headers()
                 return self.wfile.write(data)
-            if self.path == "/logo.png":
+            if self.route == "/logo.png":
                 data = (STATIC / "logo.png").read_bytes()
                 self.send_response(200); self.send_header("Content-Type", "image/png")
                 self.send_header("Content-Length", str(len(data))); self.end_headers()
                 return self.wfile.write(data)
-            if self.path == "/api/health": return self.send_json(200, {"ok": True, "app": "droplet", "llm": llm_status()})
-            if self.path == "/metrics":
+            if self.route == "/api/health": return self.send_json(200, {"ok": True, "app": "droplet", "llm": llm_status()})
+            if self.route == "/metrics":
                 n = c.execute("SELECT COUNT(*) FROM eval_history").fetchone()[0]
                 active = c.execute("SELECT COUNT(*) FROM rules WHERE status='active'").fetchone()[0]
                 pend = c.execute("SELECT COUNT(*) FROM approvals WHERE status='pending'").fetchone()[0]
@@ -241,33 +242,34 @@ class H(BaseHTTPRequestHandler):
                 self.send_response(200); self.send_header("Content-Type","text/plain")
                 self.send_header("Content-Length",str(len(body))); self.end_headers()
                 return self.wfile.write(body)
-            if self.path == "/api/analyze":
+            if self.route == "/api/analyze":
                 if not self.require(c, "viewer"): return
                 rules = [json.loads(r["body"]) for r in c.execute("SELECT body FROM rules WHERE status='active'").fetchall()]
                 return self.send_json(200, analyze(rules))
-            if self.path == "/api/audit/export":
+            if self.route == "/api/audit/export":
                 if not self.require(c, "admin"): return
                 rows = c.execute("SELECT * FROM audit ORDER BY id").fetchall()
                 return self.send_json(200, {"format":"ndjson-ready","events":[dict(r) for r in rows]})
-            if self.path == "/api/mappings":
+            if self.route == "/api/mappings":
                 if not self.require(c, "viewer"): return
                 return self.send_json(200, [dict(r, mapping=json.loads(r["mapping"]), transforms=json.loads(r["transforms"] or "{}"))
                                             for r in c.execute("SELECT * FROM mappings").fetchall()])
-            if self.path == "/api/settings":
+            if self.route == "/api/settings":
                 if not self.require(c, "admin"): return
                 out = {}
                 for r in c.execute("SELECT key,value FROM settings").fetchall():
                     out[r["key"]] = "••••" if r["key"].endswith("_secret") else json.loads(r["value"])
                 out["_env_llm"] = llm_status()
                 return self.send_json(200, out)
-            if self.path == "/api/groups":
+            if self.route == "/api/groups":
                 if not self.require(c, "admin"): return
                 return self.send_json(200, [dict(r, members=json.loads(r["members"] or "[]"))
                                             for r in c.execute("SELECT * FROM groups").fetchall()])
-            if self.path == "/api/me":
+            if self.route == "/api/me":
                 u, csrf = self.auth(c)
+                if u: u = {**u, "csrf": csrf}
                 return self.send_json(200 if u else 401, u or {"error": "unauthorized"})
-            if self.path == "/api/rules":
+            if self.route == "/api/rules":
                 if not self.require(c, "viewer"): return
                 q = parse_qs(urlparse(self.path).query)
                 search = "%" + q.get("q", [""])[0] + "%"
@@ -278,18 +280,18 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json(200, [dict(r, body=json.loads(r["body"])) for r in rows])
             if self.path.startswith("/api/rules/") and self.path.endswith("/versions"):
                 if not self.require(c, "viewer"): return
-                name = self.path.split("/")[3]
+                name = self.route.split("/")[3]
                 cur = c.execute("SELECT * FROM rules WHERE name=?", (name,)).fetchone()
                 if not cur: return self.send_json(404, {"error": "rule not found"})
                 hist = c.execute("SELECT version,body,changed_by,changed FROM rule_history WHERE rule_id=? ORDER BY version DESC", (cur["id"],)).fetchall()
                 return self.send_json(200, {"name": name, "status": cur["status"], "current_version": cur["version"],
                     "current": json.loads(cur["body"]),
                     "history": [dict(r, body=json.loads(r["body"])) for r in hist]})
-            if self.path == "/api/audit":
+            if self.route == "/api/audit":
                 if not self.require(c, "admin"): return
                 rows = c.execute("SELECT * FROM audit ORDER BY id DESC LIMIT 200").fetchall()
                 return self.send_json(200, [dict(r) for r in rows])
-            if self.path == "/api/users":
+            if self.route == "/api/users":
                 if not self.require(c, "admin"): return
                 rows = c.execute("SELECT id,username,role,created FROM users").fetchall()
                 return self.send_json(200, [dict(r) for r in rows])
@@ -297,7 +299,7 @@ class H(BaseHTTPRequestHandler):
                 if not self.require(c, "viewer"): return
                 q = parse_qs(urlparse(self.path).query)
                 return self.send_json(200, cep.stats(q.get("stream",["default"])[0], q.get("field",[None])[0]))
-            if self.path == "/api/dashboard":
+            if self.route == "/api/dashboard":
                 if not self.require(c, "viewer"): return
                 by_status = {r["status"]: r["n"] for r in c.execute(
                     "SELECT status, COUNT(*) n FROM rules GROUP BY status").fetchall()}
@@ -312,37 +314,37 @@ class H(BaseHTTPRequestHandler):
                     "top_fired": [dict(r) for r in top],
                     "recent": [dict(r) for r in recent],
                     "users": c.execute("SELECT COUNT(*) FROM users").fetchone()[0]})
-            if self.path == "/api/metrics":
+            if self.route == "/api/metrics":
                 if not self.require(c, "viewer"): return
                 h = c.execute("SELECT COUNT(*) n, AVG(ms) avg_ms FROM eval_history").fetchone()
                 top = c.execute("SELECT fired, COUNT(*) n FROM eval_history GROUP BY fired ORDER BY n DESC LIMIT 10").fetchall()
                 return self.send_json(200, {"evaluations": h["n"], "avg_ms": h["avg_ms"] or 0,
                     "rules": c.execute("SELECT COUNT(*) FROM rules").fetchone()[0],
                     "top_fired": [dict(r) for r in top]})
-            if self.path == "/api/export":
+            if self.route == "/api/export":
                 if not self.require(c, "viewer"): return
                 rows = c.execute("SELECT body,env,workspace FROM rules").fetchall()
                 return self.send_json(200, {"pack": "droplet-rules", "version": 1,
                     "rules": [dict(body=json.loads(r["body"]), env=r["env"], workspace=r["workspace"]) for r in rows]})
-            if self.path == "/api/workspaces":
+            if self.route == "/api/workspaces":
                 if not self.require(c, "viewer"): return
                 return self.send_json(200, [dict(r) for r in c.execute("SELECT * FROM workspaces").fetchall()])
-            if self.path == "/api/dmn/tables":
+            if self.route == "/api/dmn/tables":
                 if not self.require(c, "viewer"): return
                 return self.send_json(200, [dict(r, body=json.loads(r["body"])) for r in
                     c.execute("SELECT name,body,updated FROM dmn_tables").fetchall()])
-            if self.path == "/api/policies":
+            if self.route == "/api/policies":
                 if not self.require(c, "viewer"): return
                 return self.send_json(200, [dict(r, body=json.loads(r["body"])) for r in
                     c.execute("SELECT name,body,version,updated FROM policies").fetchall()])
-            if self.path == "/api/openapi.json":
+            if self.route == "/api/openapi.json":
                 return self.send_json(200, {"openapi":"3.0.0","info":{"title":"Droplet","version":"1.0"},
                   "paths":{p:{"post":{"summary":p}} for p in ["/api/evaluate","/api/policies/evaluate","/api/dmn/evaluate","/api/explain","/api/simulate"]}})
-            if self.path == "/api/roles":
+            if self.route == "/api/roles":
                 if not self.require(c, "viewer"): return
                 custom = {r["name"]: json.loads(r["permissions"]) for r in c.execute("SELECT * FROM roles").fetchall()}
                 return self.send_json(200, {"permissions": PERMISSIONS, "builtin": BUILTIN, "custom": custom})
-            if self.path == "/api/approvals":
+            if self.route == "/api/approvals":
                 if not self.require(c, "viewer"): return
                 rows = []
                 for r in c.execute("SELECT * FROM approvals ORDER BY id DESC").fetchall():
@@ -352,7 +354,7 @@ class H(BaseHTTPRequestHandler):
                                  "current": json.loads(cur["body"]) if cur else None,
                                  "current_version": cur["version"] if cur else 0})
                 return self.send_json(200, rows)
-            if self.path == "/api/sso/login":
+            if self.route == "/api/sso/login":
                 cfg = sso.config()
                 if not cfg: return self.send_json(501, {"error": "SSO not configured"})
                 url, state = sso.login_url(cfg)
@@ -362,7 +364,6 @@ class H(BaseHTTPRequestHandler):
             if self.path.startswith("/api/sso/callback"):
                 cfg = sso.config()
                 if not cfg: return self.send_json(501, {"error": "SSO not configured"})
-                from urllib.parse import urlparse, parse_qs
                 q = parse_qs(urlparse(self.path).query)
                 cookie = dict(x.strip().split("=",1) for x in (self.headers.get("Cookie") or "").split(";") if "=" in x)
                 if not q.get("state") or q["state"][0] != cookie.get("droplet_sso_state"):
@@ -384,14 +385,21 @@ class H(BaseHTTPRequestHandler):
                 self.send_header("Set-Cookie", f"droplet_session={tok}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800")
                 self.end_headers(); return
             self.send_json(404, {"error": "not found"})
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception as e:
+            import traceback; traceback.print_exc()
+            try: self.send_json(500, {"error": f"server error: {e}"})
+            except Exception: pass
         finally: c.close()
 
     def do_POST(self):
         if self.rate_limited(): return self.send_json(429, {"error": "rate limited"})
         c = db()
+        self.route = urlparse(self.path).path
         try:
             data = self.body()
-            if self.path == "/api/login":
+            if self.route == "/api/login":
                 row = c.execute("SELECT * FROM users WHERE username=?",
                                 (data.get("username", ""),)).fetchone()
                 if row and row["totp_on"] and not totp.verify(row["totp"], data.get("totp","")):
@@ -406,11 +414,11 @@ class H(BaseHTTPRequestHandler):
                 audit(c, row["username"], "login"); c.commit()
                 return self.send_json(200, {"username": row["username"], "role": row["role"], "csrf": csrf},
                     {"Set-Cookie": f"droplet_session={tok}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800"})
-            if self.path == "/api/logout":
+            if self.route == "/api/logout":
                 if not self.require(c, "viewer"): return
                 return self.send_json(200, {"ok": True},
                     {"Set-Cookie": "droplet_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"})
-            if self.path == "/api/evaluate":
+            if self.route == "/api/evaluate":
                 u = self.require(c, "viewer")
                 if not u: return
                 rules = data.get("rules")
@@ -430,7 +438,7 @@ class H(BaseHTTPRequestHandler):
                         _fire_webhook(wh["url"], {"fired": out["fired"], "result": out["result"]})
                 audit(c, u["username"], "evaluate", ",".join(out["fired"])); c.commit()
                 return self.send_json(200, out)
-            if self.path == "/api/rules":
+            if self.route == "/api/rules":
                 u = self.require(c, "editor")
                 if not u: return
                 rule = data["rule"]; name = rule["name"]
@@ -449,7 +457,7 @@ class H(BaseHTTPRequestHandler):
             if self.path.startswith("/api/rules/") and self.path.endswith("/status"):
                 u = self.require(c, "editor")
                 if not u: return
-                name = self.path.split("/")[3]; status = data.get("status")
+                name = self.route.split("/")[3]; status = data.get("status")
                 if status not in ("active", "inactive", "draft", "archived"):
                     return self.send_json(400, {"error": "status must be active|inactive|draft|archived"})
                 c.execute("UPDATE rules SET status=?,updated_by=?,updated=? WHERE name=?", (status, u["username"], time.time(), name))
@@ -458,7 +466,7 @@ class H(BaseHTTPRequestHandler):
             if self.path.startswith("/api/rules/") and self.path.endswith("/rollback"):
                 u = self.require(c, "editor")
                 if not u: return
-                name = self.path.split("/")[3]; ver = int(data["version"])
+                name = self.route.split("/")[3]; ver = int(data["version"])
                 cur = c.execute("SELECT * FROM rules WHERE name=?", (name,)).fetchone()
                 hist = c.execute("SELECT * FROM rule_history WHERE rule_id=? AND version=?", (cur["id"], ver)).fetchone()
                 if not hist: return self.send_json(404, {"error": "version not found"})
@@ -468,7 +476,7 @@ class H(BaseHTTPRequestHandler):
                           (hist["body"], u["username"], time.time(), name))
                 audit(c, u["username"], "rule_rollback", f"{name} to v{ver}"); c.commit()
                 return self.send_json(200, {"name": name, "rolled_back_to": ver, "version": cur["version"] + 1})
-            if self.path == "/api/users":
+            if self.route == "/api/users":
                 u = self.require(c, "admin")
                 if not u: return
                 if len(data.get("password", "")) < 10:
@@ -477,13 +485,13 @@ class H(BaseHTTPRequestHandler):
                           (data["username"], hash_pw(data["password"]), data["role"], time.time()))
                 audit(c, u["username"], "user_create", data["username"]); c.commit()
                 return self.send_json(201, {"ok": True})
-            if self.path == "/api/dmn/evaluate":
+            if self.route == "/api/dmn/evaluate":
                 u = self.require(c, "viewer")
                 if not u: return
                 out = evaluate_table(data["table"], data.get("fact", {}))
                 audit(c, u["username"], "dmn_evaluate", data["table"].get("name","")); c.commit()
                 return self.send_json(200, out)
-            if self.path == "/api/import/drl":
+            if self.route == "/api/import/drl":
                 u = self.require(c, "editor")
                 if not u: return
                 imported = parse_drl(data.get("drl", ""))
@@ -497,19 +505,19 @@ class H(BaseHTTPRequestHandler):
                                   (rule["name"], json.dumps(rule), u["username"], time.time()))
                 audit(c, u["username"], "drl_import", str(len(imported))); c.commit()
                 return self.send_json(200, {"imported": [r["name"] for r in imported]})
-            if self.path == "/api/cep/ingest":
+            if self.route == "/api/cep/ingest":
                 u = self.require(c, "editor")
                 if not u: return
                 ev = data.get("event", {})
                 if data.get("field"): ev["_agg_field"] = data["field"]
                 return self.send_json(200, cep.ingest(data.get("stream","default"), ev, data.get("window_seconds",300)))
-            if self.path in ("/api/explain", "/api/simulate", "/api/evaluate/batch"):
+            if self.route in ("/api/explain", "/api/simulate", "/api/evaluate/batch"):
                 u = self.require(c, "viewer")
                 if not u: return
                 rules = data.get("rules") or [json.loads(r["body"]) for r in c.execute("SELECT body FROM rules WHERE status='active'").fetchall()]
-                if self.path == "/api/explain": return self.send_json(200, explain(rules, data.get("fact", {})))
+                if self.route == "/api/explain": return self.send_json(200, explain(rules, data.get("fact", {})))
                 return self.send_json(200, simulate(rules, data.get("facts", [])))
-            if self.path == "/api/dmn/tables":
+            if self.route == "/api/dmn/tables":
                 u = self.require(c, "editor")
                 if not u: return
                 t = data["table"]
@@ -517,7 +525,7 @@ class H(BaseHTTPRequestHandler):
                           (t["name"], json.dumps(t), time.time()))
                 audit(c, u["username"], "dmn_table_save", t["name"]); c.commit()
                 return self.send_json(200, {"saved": t["name"]})
-            if self.path == "/api/import/pack":
+            if self.route == "/api/import/pack":
                 u = self.require(c, "editor")
                 if not u: return
                 n = 0
@@ -527,36 +535,36 @@ class H(BaseHTTPRequestHandler):
                               (rule["name"], json.dumps(rule), u["username"], time.time(), item.get("env","prod"), item.get("workspace","default"))); n += 1
                 audit(c, u["username"], "pack_import", str(n)); c.commit()
                 return self.send_json(200, {"imported": n})
-            if self.path == "/api/promote":
+            if self.route == "/api/promote":
                 u = self.require(c, "admin")
                 if not u: return
                 cur = c.execute("UPDATE rules SET env=? WHERE env=?", (data.get("to","prod"), data.get("from","dev")))
                 audit(c, u["username"], "promote", f"{data.get('from')}->{data.get('to')}"); c.commit()
                 return self.send_json(200, {"promoted": cur.rowcount})
-            if self.path == "/api/workspaces":
+            if self.route == "/api/workspaces":
                 u = self.require(c, "admin")
                 if not u: return
                 c.execute("INSERT OR IGNORE INTO workspaces(name,created) VALUES(?,?)", (data["name"], time.time())); c.commit()
                 return self.send_json(201, {"workspace": data["name"]})
-            if self.path == "/api/webhooks":
+            if self.route == "/api/webhooks":
                 u = self.require(c, "admin")
                 if not u: return
                 if urlparse(data.get("url","")).scheme not in ("http","https"):
                     return self.send_json(400, {"error": "url must be http(s)"})
                 c.execute("INSERT INTO webhooks(url,rule,created) VALUES(?,?,?)", (data["url"], data.get("rule",""), time.time())); c.commit()
                 return self.send_json(201, {"ok": True})
-            if self.path == "/api/assistant/draft":
+            if self.route == "/api/assistant/draft":
                 u = self.require(c, "viewer")
                 if not u: return
                 return self.send_json(200, draft_rule(data.get("text","")))
-            if self.path == "/api/2fa/setup":
+            if self.route == "/api/2fa/setup":
                 u = self.require(c, "viewer")
                 if not u: return
                 secret = totp.new_secret()
                 c.execute("UPDATE users SET totp=? WHERE username=?", (secret, u["username"])); c.commit()
                 return self.send_json(200, {"secret": secret,
                     "otpauth": f"otpauth://totp/Droplet:{u['username']}?secret={secret}&issuer=Droplet"})
-            if self.path == "/api/2fa/verify":
+            if self.route == "/api/2fa/verify":
                 u = self.require(c, "viewer")
                 if not u: return
                 row = c.execute("SELECT totp FROM users WHERE username=?", (u["username"],)).fetchone()
@@ -564,7 +572,7 @@ class H(BaseHTTPRequestHandler):
                     return self.send_json(400, {"error": "invalid code"})
                 c.execute("UPDATE users SET totp_on=1 WHERE username=?", (u["username"],)); c.commit()
                 return self.send_json(200, {"2fa": "enabled"})
-            if self.path == "/api/policies":
+            if self.route == "/api/policies":
                 u = self.require(c, "editor")
                 if not u: return
                 pol = data["policy"]
@@ -572,7 +580,7 @@ class H(BaseHTTPRequestHandler):
                           (pol["name"], json.dumps(pol), time.time()))
                 audit(c, u["username"], "policy_save", pol["name"]); c.commit()
                 return self.send_json(200, {"saved": pol["name"]})
-            if self.path == "/api/policies/evaluate":
+            if self.route == "/api/policies/evaluate":
                 u = self.require(c, "viewer")
                 if not u: return
                 pol = data.get("policy")
@@ -581,7 +589,7 @@ class H(BaseHTTPRequestHandler):
                     if not row: return self.send_json(404, {"error": "policy not found"})
                     pol = json.loads(row["body"])
                 return self.send_json(200, evaluate_policy(pol, data.get("fact", {})))
-            if self.path == "/api/roles":
+            if self.route == "/api/roles":
                 u = self.require(c, "admin")
                 if not u: return
                 perms = [x for x in data.get("permissions", []) if x in PERMISSIONS]
@@ -589,7 +597,7 @@ class H(BaseHTTPRequestHandler):
                           (data["name"], json.dumps(perms)))
                 audit(c, u["username"], "role_save", data["name"]); c.commit()
                 return self.send_json(200, {"role": data["name"], "permissions": perms})
-            if self.path == "/api/approvals":
+            if self.route == "/api/approvals":
                 u = self.require(c, "editor")
                 if not u: return
                 rule = data["rule"]
@@ -599,7 +607,7 @@ class H(BaseHTTPRequestHandler):
             if self.path.startswith("/api/approvals/"):
                 u = self.require(c, "admin")
                 if not u: return
-                aid = int(self.path.split("/")[3]); decision = data.get("decision")
+                aid = int(self.route.split("/")[3]); decision = data.get("decision")
                 row = c.execute("SELECT * FROM approvals WHERE id=? AND status='pending'", (aid,)).fetchone()
                 if not row: return self.send_json(404, {"error": "not pending"})
                 if row["requested_by"] == u["username"] and os.environ.get("DROPLET_ALLOW_SELF_APPROVE") != "1":
@@ -621,14 +629,14 @@ class H(BaseHTTPRequestHandler):
                           ("approved" if decision=="approve" else "rejected", u["username"], aid))
                 audit(c, u["username"], "approval_"+str(decision), row["rule"]); c.commit()
                 return self.send_json(200, {"status": decision})
-            if self.path == "/api/mappings":
+            if self.route == "/api/mappings":
                 u = self.require(c, "editor")
                 if not u: return
                 c.execute("INSERT INTO mappings(name,mapping,transforms) VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET mapping=excluded.mapping,transforms=excluded.transforms",
                           (data["name"], json.dumps(data.get("mapping",{})), json.dumps(data.get("transforms",{}))))
                 audit(c, u["username"], "mapping_save", data["name"]); c.commit()
                 return self.send_json(200, {"ok": True})
-            if self.path == "/api/settings":
+            if self.route == "/api/settings":
                 u = self.require(c, "admin")
                 if not u: return
                 for k, v in data.items():
@@ -637,14 +645,14 @@ class H(BaseHTTPRequestHandler):
                               (k, json.dumps(v)))
                 audit(c, u["username"], "settings_update", ",".join(data.keys())); c.commit()
                 return self.send_json(200, {"ok": True})
-            if self.path == "/api/groups":
+            if self.route == "/api/groups":
                 u = self.require(c, "admin")
                 if not u: return
                 c.execute("INSERT INTO groups(name,role,members) VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET role=excluded.role,members=excluded.members",
                           (data["name"], data.get("role","viewer"), json.dumps(data.get("members",[]))))
                 audit(c, u["username"], "group_save", data["name"]); c.commit()
                 return self.send_json(200, {"ok": True})
-            if self.path == "/scim/v2/Users":
+            if self.route == "/scim/v2/Users":
                 u = self.require(c, "admin")
                 if not u: return
                 name = data.get("userName"); role = data.get("role", "viewer")
@@ -653,7 +661,7 @@ class H(BaseHTTPRequestHandler):
                           (name, hash_pw(secrets.token_urlsafe(24)), role, time.time()))
                 audit(c, u["username"], "scim_provision", name); c.commit()
                 return self.send_json(201, {"userName": name, "role": role, "active": True})
-            if self.path == "/api/chat":
+            if self.route == "/api/chat":
                 u = self.require(c, "viewer")
                 if not u: return
                 msg = (data.get("message") or "").strip()
@@ -673,7 +681,7 @@ class H(BaseHTTPRequestHandler):
                     names = [r["name"] for r in c.execute("SELECT name FROM policies").fetchall()]
                     return self.send_json(200, {"reply": "Policies: " + ", ".join(names)})
                 return self.send_json(200, {"reply": "Try: 'when order.total > 1000 set order.tier to gold', paste a fact JSON to evaluate, or ask 'list rules'."})
-            if self.path == "/api/tests/run":
+            if self.route == "/api/tests/run":
                 if not self.require(c, "viewer"): return
                 rules = [json.loads(r["body"]) for r in c.execute("SELECT body FROM rules WHERE status='active'").fetchall()]
                 cases = data.get("cases")
@@ -681,7 +689,7 @@ class H(BaseHTTPRequestHandler):
                     row = c.execute("SELECT cases FROM test_suites WHERE name=?", (data.get("suite","default"),)).fetchone()
                     cases = json.loads(row["cases"]) if row else []
                 return self.send_json(200, run_suite(rules, cases))
-            if self.path == "/api/tests":
+            if self.route == "/api/tests":
                 u = self.require(c, "editor")
                 if not u: return
                 c.execute("INSERT INTO test_suites(name,cases,updated) VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET cases=excluded.cases,updated=excluded.updated"
@@ -690,7 +698,7 @@ class H(BaseHTTPRequestHandler):
                           (data.get("name","default"), json.dumps(data["cases"]), time.time()))
                 audit(c, u["username"], "test_suite_save", data.get("name","default")); c.commit()
                 return self.send_json(200, {"ok": True})
-            if self.path == "/api/api-keys":
+            if self.route == "/api/api-keys":
                 u = self.require(c, "admin")
                 if not u: return
                 key = "drop_" + secrets.token_urlsafe(32)
@@ -700,8 +708,11 @@ class H(BaseHTTPRequestHandler):
                 audit(c, u["username"], "api_key_create", data.get("name", "key")); c.commit()
                 return self.send_json(201, {"api_key": key, "note": "shown once"})
             self.send_json(404, {"error": "not found"})
+        except (BrokenPipeError, ConnectionResetError):
+            pass
         except Exception as e:
-            self.send_json(400, {"error": str(e)})
+            try: self.send_json(400, {"error": str(e)})
+            except Exception: pass
         finally: c.close()
 
     def do_DELETE(self):
@@ -715,6 +726,12 @@ class H(BaseHTTPRequestHandler):
                 audit(c, u["username"], "rule_delete", name); c.commit()
                 return self.send_json(200, {"ok": True})
             self.send_json(404, {"error": "not found"})
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception as e:
+            import traceback; traceback.print_exc()
+            try: self.send_json(500, {"error": f"server error: {e}"})
+            except Exception: pass
         finally: c.close()
 
 def main():

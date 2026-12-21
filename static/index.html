@@ -7,7 +7,7 @@
 body{margin:0;height:100vh;overflow:hidden;background:#f5f5f7;color:var(--txt);
 font:15px/1.55 -apple-system,BlinkMacSystemFont,'SF Pro Text','SF Pro Display','Helvetica Neue',sans-serif;
 letter-spacing:-.01em;-webkit-font-smoothing:antialiased}
-.app{display:grid;grid-template-columns:272px 1fr 384px;height:100vh;
+.app{display:grid;grid-template-columns:248px minmax(0,1fr) 360px;height:100vh;
 background:radial-gradient(1000px 560px at 45% -14%,rgba(41,151,255,.22),transparent),
 radial-gradient(760px 460px at 92% 112%,rgba(175,82,222,.14),transparent),
 radial-gradient(600px 400px at 0% 100%,rgba(48,209,88,.10),transparent),#f5f5f7}
@@ -27,11 +27,11 @@ border-radius:999px;padding:11px 18px;font-weight:600;font-size:15px;cursor:poin
 .rule:hover{background:rgba(0,0,0,.05);color:var(--txt)}
 .badge{background:rgba(41,151,255,.2);color:#7cc4ff;border-radius:99px;padding:1px 8px;font-size:11px;font-weight:600}
 .user{border-top:1px solid var(--line);padding:14px 10px 2px;color:var(--mut);font-size:13px}
-main{display:flex;flex-direction:column;min-width:0}
+main{display:flex;flex-direction:column;min-width:0;min-height:0}
 .top{padding:14px 24px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;
 background:rgba(251,251,253,.5);backdrop-filter:blur(24px) saturate(180%)}
 select{background:rgba(255,255,255,.7);color:var(--txt);border:1px solid var(--line);border-radius:999px;padding:7px 14px;font:inherit}
-#chat,#dashboard{flex:1;overflow:auto;padding:30px 24px}.col{max-width:760px;margin:auto}
+#chat,#dashboard{flex:1;min-height:0;overflow:auto;padding:30px 24px}.col{max-width:760px;margin:auto}
 .hello{text-align:center;margin:8vh 0 28px}
 .hello img{width:112px;height:112px;border-radius:30px;box-shadow:0 24px 60px rgba(0,113,227,.5)}
 .hello h1{font-size:48px;font-weight:700;letter-spacing:-.03em;margin:20px 0 8px;
@@ -54,7 +54,7 @@ box-shadow:0 16px 48px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.12)}
 .box textarea{flex:1;background:none;border:0;color:var(--txt);resize:none;outline:none;font:inherit;max-height:140px}
 .send{background:linear-gradient(180deg,#2997ff,#0071e3);border:0;color:#fff;width:42px;height:42px;border-radius:999px;font-size:18px;cursor:pointer}
 .hint{text-align:center;color:var(--mut);font-size:12px;margin-top:10px}
-.panel{border-left:1px solid var(--line);background:rgba(251,251,253,.58);backdrop-filter:blur(28px) saturate(190%);padding:18px;overflow:auto}
+.panel{min-width:0;border-left:1px solid var(--line);background:rgba(251,251,253,.58);backdrop-filter:blur(28px) saturate(190%);padding:18px;overflow:auto}
 .tabs{display:flex;gap:6px;margin-bottom:16px;flex-wrap:wrap}
 .tab{padding:7px 15px;border-radius:999px;cursor:pointer;color:var(--mut);border:1px solid var(--line);font-weight:500}
 .tab.on{background:rgba(41,151,255,.24);color:#fff}
@@ -73,7 +73,9 @@ border:1px solid rgba(255,255,255,.16);border-radius:32px;padding:36px;box-shado
 .login-card img{width:92px;height:92px;border-radius:26px}
 .login-card h2{font-size:30px;letter-spacing:-.02em;margin:16px 0 4px}
 #settings>div{background:rgba(251,251,253,.82)!important;backdrop-filter:blur(32px) saturate(190%);border-radius:28px!important}
-@media(max-width:1100px){.app{grid-template-columns:236px 1fr}.panel{display:none}}
+@media(max-width:1280px){.app{grid-template-columns:220px minmax(0,1fr) 320px}}
+@media(max-width:1100px){.app{grid-template-columns:220px minmax(0,1fr)}.panel{display:none}}
+body.enterprise .app{background:#eef1f5}body.enterprise .card,body.enterprise .bubble{backdrop-filter:none;box-shadow:none;border-radius:10px}
 @media(max-width:700px){.app{grid-template-columns:1fr}aside{display:none}.hello h1{font-size:36px}}
 </style></head><body>
 <div id="login"><div class="login-card"><img src="/logo.png"><h2>Droplet</h2><p style="color:var(--mut)">rules that flow</p>
@@ -171,6 +173,9 @@ border:1px solid rgba(255,255,255,.16);border-radius:32px;padding:36px;box-shado
 
 <script>
 let csrf="";
+window.addEventListener("unhandledrejection",e=>{try{bubble("⚠ "+(e.reason?.message||e.reason))}catch(_){}});
+async function restore(){try{const d=await api("/api/me");csrf=d.csrf||csrf;
+ $("who").textContent="👤 "+d.username+" · "+d.role;$("login").style.display="none";load();approvals().catch(()=>{})}catch(_){}}
 const $=id=>document.getElementById(id);
 async function api(path,opts={}){opts.headers={"Content-Type":"application/json","X-CSRF":csrf,...(opts.headers||{})};
  const r=await fetch(path,opts);const d=await r.json();if(!r.ok)throw new Error(d.error||r.status);return d}
@@ -198,6 +203,12 @@ async function ask(text){$("input").value=text;send()}
 async function send(){const text=$("input").value.trim();if(!text)return;$("input").value="";bubble(text,true);
  try{const d=await api("/api/chat",{method:"POST",body:JSON.stringify({message:text})});bubble(d.reply,false,d.artifact)}
  catch(e){bubble("⚠ "+e.message)}}
+$("p").addEventListener("keydown",e=>{if(e.key=="Enter")login()});
+$("mode").addEventListener("change",e=>{const m=e.target.value;
+ $("input").placeholder=m=="Rule Builder"?"when order.total > 1000 set order.tier to gold":
+  m=="Policy"?"Ask: list policies — or edit the policy in the Editor tab":
+  m=="DMN"?"Use the DMN grid in the Test tab":"Message Droplet…  (Enter to send)";
+ if(m=="DMN")showTab("test"); if(m=="Policy")showTab("editor")});
 $("input").addEventListener("keydown",e=>{if(e.key=="Enter"&&!e.shiftKey){e.preventDefault();send()}});
 function showView(v){$("dashboard").style.display=v=="dashboard"?"block":"none";
  $("faq").style.display=v=="faq"?"block":"none";
@@ -261,7 +272,7 @@ async function setTab(name,el){document.querySelectorAll("#settings .nav").forEa
 async function addUser(){await api("/api/users",{method:"POST",body:JSON.stringify({username:$("nu").value,password:$("np").value,role:$("nr").value})});setTab("users")}
 async function addGroup(){await api("/api/groups",{method:"POST",body:JSON.stringify({name:$("gn").value,role:$("gr").value,members:$("gm").value.split(",").map(x=>x.trim()).filter(Boolean)})});setTab("groups")}
 async function makeKey(){$("keyOut").textContent=JSON.stringify(await api("/api/api-keys",{method:"POST",body:JSON.stringify({name:$("keyName").value,role:"viewer"})}),null,2)}
-function newChat(){location.reload()}
+function newChat(){$("col").innerHTML="";showView("chat");bubble("New decision — describe a rule, paste a fact JSON, or ask 'list rules'.")}
 async function saveRule(){await api("/api/rules",{method:"POST",body:JSON.stringify({rule:JSON.parse($("ruleJson").value)})});load();bubble("Rule saved ✓")}
 async function submitApproval(){const d=await api("/api/approvals",{method:"POST",body:JSON.stringify({rule:JSON.parse($("ruleJson").value)})});bubble("Submitted for approval #"+d.approval_id)}
 async function savePolicy(){await api("/api/policies",{method:"POST",body:JSON.stringify({policy:JSON.parse($("policy").value)})});bubble("Policy saved ✓")}
@@ -274,7 +285,7 @@ function addDmnRow(){dmnRows.push(["order.total",">0",""]);drawDmn()}
 async function runDmn(){const table={name:"tier",hit_policy:"FIRST",inputs:[dmnRows[0][0]],outputs:["order.tier"],rows:dmnRows.map(r=>({when:[r[1]],then:{"order.tier":r[2]}}))};
  $("dmnOut").textContent=JSON.stringify(await api("/api/dmn/evaluate",{method:"POST",body:JSON.stringify({table,fact:JSON.parse($("fact").value)})}),null,2)}
 async function runTests(){$("testOut").textContent=JSON.stringify(await api("/api/tests/run",{method:"POST",body:JSON.stringify({cases:JSON.parse($("testCases").value)})}),null,2)}
-drawDmn();
+drawDmn();restore();
 async function metrics(){$("met").textContent=JSON.stringify(await api("/api/metrics"),null,2)}
 async function roles(){$("rbac").textContent=JSON.stringify(await api("/api/roles"),null,2)}
 async function saveRole(){$("rbac").textContent=JSON.stringify(await api("/api/roles",{method:"POST",body:JSON.stringify({name:$("roleName").value,permissions:$("rolePerms").value.split(",").map(x=>x.trim())})}),null,2)}
